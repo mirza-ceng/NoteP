@@ -14,13 +14,13 @@ import org.springframework.stereotype.Repository;
  *
  * @author 2005m
  */
-
 public interface GroupRepository extends JpaRepository<Group, Long> {
 
     Optional<Group> findByName(String name);//groupname
 
     List<Group> findByMembersId(Long userId);
 
-    boolean existsByIdAndMembersId(Long groupId,Long userId);
+    boolean existsByIdAndMembersId(Long groupId, Long userId);
 
+    boolean existsByIdAndMembersEMail(Long id, String eMail);
 }

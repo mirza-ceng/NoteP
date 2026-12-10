@@ -4,28 +4,25 @@
  */
 package com.example.demo.Bussiness;
 
+import com.example.demo.AuthenticationElements.SecurityContextUtil;
 import com.example.demo.DTOs.ChatMessageResponse;
 import com.example.demo.DTOs.ChatResponse;
 import com.example.demo.DTOs.ConversationSummaryResponse;
 import com.example.demo.DataAccess.ChatMessageRepository;
 import com.example.demo.DataAccess.ConversationRepository;
 import com.example.demo.DataAccess.PageRepository;
-import com.example.demo.DataAccess.UserRepository;
-import com.example.demo.DataAccess.GroupRepository;
 import com.example.demo.Entities.User;
 import com.example.demo.Entities.Page;
 import com.example.demo.Entities.Attachment;
 import com.example.demo.Entities.ChatMessage;
 import com.example.demo.Entities.Conversation;
 import com.example.demo.Entities.Role;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import org.springframework.data.rest.webmvc.ResourceNotFoundException;
 
 /**
  *
@@ -35,36 +32,28 @@ import org.springframework.data.rest.webmvc.ResourceNotFoundException;
 public class ChatService {
 
     private final PageRepository pageRepository;
-    private final UserRepository userRepository;
-    private final GroupRepository groupRepository;
     private final IAiService aiService;
     private final ConversationRepository conversationRepository;
     private final ChatMessageRepository chatMessageRepository;
+    private final SecurityContextUtil securityContextUtil;
 
     public ChatService(PageRepository pageRepository,
-            UserRepository userRepository,
-            GroupRepository groupRepository,
             IAiService aiService,
             ConversationRepository conversationRepository,
-            ChatMessageRepository chatMessageRepository) {
+            ChatMessageRepository chatMessageRepository,
+            SecurityContextUtil securityContextUtil) {
         this.pageRepository = pageRepository;
-        this.groupRepository = groupRepository;
-        this.userRepository = userRepository;
         this.aiService = aiService;
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
+        this.securityContextUtil = securityContextUtil;
 
-    }
-
-    private User getAuthanticatedUser() {
-        String eMail = SecurityContextHolder.getContext().getAuthentication().getName();
-        return userRepository.findByEMail(eMail).orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + eMail));
     }
 
     @Transactional
     public ChatResponse handleChatWithContext(String userMessage, List<Long> pageIds, Long conversationId) {
         //Oturumu doğrula veya oluştur
-        User u = getAuthanticatedUser();
+        User u = securityContextUtil.getAuthenticatedUser();
         Conversation conversation;
         if (conversationId != null) {
             conversation = conversationRepository.findByIdAndUserId(conversationId, u.getId())
@@ -72,18 +61,20 @@ public class ChatService {
         } else {
             String title = userMessage.length() > 30 ? userMessage.substring(0, 30) + "..." : userMessage;
             conversation = new Conversation(u, title);
-            
+
             conversation = conversationRepository.save(conversation);
         }
-        List<Page> pages=pageRepository.findAllById(pageIds);
-        conversation.setPages(pages);
-
+        List<Page> authorizedPages = new ArrayList<>();
         List<Map<String, Object>> contexts = new ArrayList<>();
         if (pageIds != null && !pageIds.isEmpty()) {
-            for (Long pageId : pageIds) {
+            for (Long pageId : new java.util.LinkedHashSet<>(pageIds)) {
+                if (pageId == null) {
+                    continue;
+                }
                 Page page = pageRepository.findByIdAndUserOrGroupMember(pageId, u.getId()).orElseThrow(
-                        () -> new SecurityException("Not bulunamadı! Id: " + pageId)
+                        () -> new SecurityException("Not bulunamadı veya yetkisiz erişim! Id: " + pageId)
                 );
+                authorizedPages.add(page);
 
                 Map<String, Object> context = new HashMap<>();
                 context.put("title", page.getTitle());
@@ -101,6 +92,7 @@ public class ChatService {
             }
 
         }
+        conversation.setPages(authorizedPages);
 
         //son 20 mesajı çek
         List<ChatMessage> history = chatMessageRepository.findByConversationIdOrderByCreatedDateAsc(conversation.getId(), org.springframework.data.domain.PageRequest.of(0, 20));
@@ -108,13 +100,13 @@ public class ChatService {
         String aiResponse = aiService.generateResponse(userMessage, contexts, history);
         chatMessageRepository.save(new ChatMessage(Role.USER, userMessage, conversation));
         chatMessageRepository.save(new ChatMessage(Role.ASSISTANT, aiResponse, conversation));
-        return new ChatResponse(conversationId, aiResponse);
+        return new ChatResponse(conversation.getId(), aiResponse);
 
     }
 
     @Transactional(readOnly = true)
     public List<ConversationSummaryResponse> getUserConversations() {
-        User u = getAuthanticatedUser();
+        User u = securityContextUtil.getAuthenticatedUser();
         return conversationRepository.findByUserIdOrderByCreatedDateDesc(u.getId())
                 .stream().map(
                         c -> new ConversationSummaryResponse(c.getId(), c.getTitle(), c.getCreatedDate())
@@ -124,7 +116,8 @@ public class ChatService {
 
     @Transactional(readOnly = true)
     public List<ChatMessageResponse> getConversationMessages(Long conversationId) {
-        User u = getAuthanticatedUser();
+        User u = securityContextUtil.getAuthenticatedUser();
+
         if (!conversationRepository.existsByIdAndUserId(conversationId, u.getId())) {
             throw new SecurityException("Oturum bulunamadı veya yetkisiz erişim!");
         }
@@ -137,7 +130,8 @@ public class ChatService {
 
     @Transactional
     public void deleteConversation(Long conversationId) {
-        User u = getAuthanticatedUser();
+        User u = securityContextUtil.getAuthenticatedUser();
+
         Conversation conversation = conversationRepository.findByIdAndUserId(conversationId, u.getId())
                 .orElseThrow(() -> new SecurityException("Oturum bulunamadı veya yetkisiz erişim!"));
         conversationRepository.delete(conversation);

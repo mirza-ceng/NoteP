@@ -4,6 +4,7 @@
  */
 package com.example.demo.Bussiness;
 
+import com.example.demo.AuthenticationElements.SecurityContextUtil;
 import com.example.demo.DTOs.GroupMapper;
 import com.example.demo.DTOs.GroupRequest;
 import com.example.demo.DTOs.GroupResponse;
@@ -14,18 +15,15 @@ import com.example.demo.DTOs.PageResponse;
 import com.example.demo.DTOs.UserMapper;
 import com.example.demo.DataAccess.GroupRepository;
 import com.example.demo.DataAccess.PageRepository;
-import com.example.demo.DataAccess.UserRepository;
 import com.example.demo.Entities.Group;
 import com.example.demo.Entities.Page;
 import com.example.demo.Entities.User;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collector;
 import java.util.stream.Collectors;
 import org.springframework.data.rest.webmvc.ResourceNotFoundException;
-import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,29 +33,29 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 public class GroupService {
-//aaa
 
     private final BCryptPasswordEncoder passwordEncoder;
     private final PageRepository pageRepository;
-    private final UserRepository userRepository;
     private final GroupRepository groupRepository;
     private final UserMapper userMapper;
     private final PageMapper pageMapper;
     private final GroupMapper groupMapper;
+    private final SecurityContextUtil securityContextUtil;
 
-    public GroupService(GroupRepository groupRepository, PageRepository pageRepository, UserRepository userRepository, UserMapper userMapper, PageMapper pageMapper, GroupMapper groupMapper, BCryptPasswordEncoder passwordEncoder) {
+    public GroupService(GroupRepository groupRepository,
+            BCryptPasswordEncoder passwordEncoder,
+            PageRepository pageRepository,
+            UserMapper userMapper,
+            PageMapper pageMapper,
+            GroupMapper groupMapper,
+            SecurityContextUtil securityContextUtil) {
         this.groupRepository = groupRepository;
         this.pageRepository = pageRepository;
-        this.userRepository = userRepository;
         this.pageMapper = pageMapper;
         this.userMapper = userMapper;
         this.groupMapper = groupMapper;
         this.passwordEncoder = passwordEncoder;
-    }
-
-    private User getAuthanticatedUser() {
-        String eMail = SecurityContextHolder.getContext().getAuthentication().getName();
-        return userRepository.findByEMail(eMail).orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + eMail));
+        this.securityContextUtil = securityContextUtil;
     }
 
     @Transactional
@@ -76,30 +74,24 @@ public class GroupService {
             newGroup.setMembers(new ArrayList<User>());
         }
 
-        newGroup.getMembers().add(getAuthanticatedUser());
+        newGroup.getMembers().add(securityContextUtil.getAuthenticatedUser());
         groupRepository.save(newGroup);
 
     }
 
-    @Transactional
+    @Transactional(readOnly = true)
     public List<GroupResponse> getMyGroups() {// use for just show groups!
 
-        List<Group> groups = groupRepository.findByMembersId(getAuthanticatedUser().getId());
+        List<Group> groups = groupRepository.findByMembersId(securityContextUtil.getAuthenticatedUser().getId());
 
         return groupMapper.toResponseList(groups);
 
     }
 
-    @Transactional
-    public GroupResponse getGroupById(Long id) {
-        Long currentUserId = getAuthanticatedUser().getId();
-        Group group = groupRepository.findById(id).orElseThrow(() -> new RuntimeException("Grup Bulunamadı!"));
-        boolean isMember = group.getMembers().stream().anyMatch(
-                item -> item.getId().equals(currentUserId)
-        );
-        if (!isMember) {
-            throw new RuntimeException("GUVENLIK IHLALI:Uyesı olmadıgınız bır grubun ıcerıgını goremezsınız!");
-        }
+    @PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name)")
+    @Transactional(readOnly = true)
+    public GroupResponse getGroupById(Long groupId) {
+        Group group = groupRepository.findById(groupId).orElseThrow(() -> new RuntimeException("Grup Bulunamadı!"));
         GroupResponse groupResponse = new GroupResponse(group.getId(),
                 group.getName(),
                 userMapper.toResponseList(group.getMembers()),
@@ -113,7 +105,7 @@ public class GroupService {
         String groupName = joinReq.getGroupName();
         String password = joinReq.getPassword();
         Group group = groupRepository.findByName(groupName).orElseThrow(() -> new RuntimeException("Grup Bulunamadı!"));
-        User u = getAuthanticatedUser();
+        User u = securityContextUtil.getAuthenticatedUser();
         if (group.getMembers().contains(u)) {
             throw new RuntimeException("KULLANICI ZATEN GRUBA UYE!");
         }
@@ -125,47 +117,31 @@ public class GroupService {
 
     }
 
+    @PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name)")
     @Transactional
     public void leaveFromGroup(Long groupId) {
-        User u = getAuthanticatedUser();
+        User u = securityContextUtil.getAuthenticatedUser();
         Group group = groupRepository.findById(groupId).orElseThrow(() -> new RuntimeException("This group doesn't exist!"));
-        boolean isMember = group.getMembers().stream()
-                .anyMatch(member -> member.getId().equals(u.getId()));
-
-        if (isMember) {
-            group.getMembers().remove(u);
-            u.getGroups().remove(group);
-
-        } else {
-            throw new RuntimeException("You are not member");
-        }
+        group.getMembers().remove(u);
+        u.getGroups().remove(group);
         groupRepository.save(group);
 
     }
 
     //PAGE 
-    @Transactional
-    public List<PageResponse> getPages(Long id) {
-        User u = getAuthanticatedUser();
-        Long userId = u.getId();
-        if (!groupRepository.existsByIdAndMembersId(id, userId)) {
-            throw new RuntimeException("You are not member of this group!");
-
-        }
-        List<Page> pages = pageRepository.findByGroupId(id);
+    @PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name)")
+    @Transactional(readOnly = true)
+    public List<PageResponse> getPages(Long groupId) {
+        List<Page> pages = pageRepository.findByGroupId(groupId);
         return pages.stream().map(pageMapper::toResponse).collect(Collectors.toList());
     }
 
+    @PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name) and @appSecurity.isPageOwner(#pageId, authentication.name)")
     @Transactional
     public void updatePageOfGroup(Long groupId, Long pageId, PageRequest pageReq) {
-        User u = getAuthanticatedUser();
-        Long userId = u.getId();
-        if (!groupRepository.existsByIdAndMembersId(groupId, userId)) {
-            throw new RuntimeException("You are not member of this group!");
 
-        }
-        Page originPage = pageRepository.findByIdAndUserIdAndGroupId(pageId, userId, groupId).orElseThrow( //owner kontrolü
-                () -> new ResourceNotFoundException("Page not found or you are not owner!       "));
+        Page originPage = pageRepository.findByIdAndGroupId(pageId, groupId).orElseThrow(
+                () -> new ResourceNotFoundException("Page not found!       "));
 
         pageMapper.updateEntityWithResponse(originPage, pageReq);
 

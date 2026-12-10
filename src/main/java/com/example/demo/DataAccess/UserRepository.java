@@ -19,9 +19,12 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     Optional<User> findByEMail(String eMail);
 
-    boolean existsByEMailAndName(String email,String name);
+    boolean existsByEMail(String eMail);
+
+    boolean existsByEMailAndName(String email, String name);
+
     
-    
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE User u SET u.password = :password WHERE u.eMail = :eMail")
     void updatePasswordByEmail(@Param("eMail") String eMail, @Param("password") String password);

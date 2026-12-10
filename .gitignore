@@ -33,6 +33,8 @@ build/
 .vscode/
 deps.txt
 
-### Private ###
+### Private & Local Secrets ###
 IS_MANTIGI.md
+.env
+src/main/resources/application-local.properties
 

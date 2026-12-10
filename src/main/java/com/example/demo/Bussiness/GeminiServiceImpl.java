@@ -4,7 +4,6 @@
  */
 package com.example.demo.Bussiness;
 
-import com.example.demo.DTOs.ChatMessageResponse;
 import com.example.demo.Entities.ChatMessage;
 import com.example.demo.Entities.Role;
 import org.springframework.ai.chat.model.ChatModel;
