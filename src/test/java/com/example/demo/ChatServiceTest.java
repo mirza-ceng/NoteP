@@ -3,7 +3,9 @@ package com.example.demo;
 import com.example.demo.AuthenticationElements.SecurityContextUtil;
 import com.example.demo.Bussiness.ChatService;
 import com.example.demo.Bussiness.IAiService;
+import com.example.demo.DTOs.ChatContext;
 import com.example.demo.DTOs.ChatResponse;
+import com.example.demo.DTOs.RetrievedChunk;
 import com.example.demo.DataAccess.ChatMessageRepository;
 import com.example.demo.DataAccess.ConversationRepository;
 import com.example.demo.DataAccess.PageRepository;
@@ -11,6 +13,7 @@ import com.example.demo.Entities.Attachment;
 import com.example.demo.Entities.Conversation;
 import com.example.demo.Entities.Page;
 import com.example.demo.Entities.User;
+import com.example.demo.Rag.RagRetrievalService;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -18,6 +21,7 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -38,19 +42,23 @@ class ChatServiceTest {
     private ChatMessageRepository chatMessageRepository;
     @Mock
     private SecurityContextUtil securityContextUtil;
+    @Mock
+    private RagRetrievalService ragRetrievalService;
 
     private ChatService chatService;
     private User user;
 
     @BeforeEach
     void setUp() {
-        chatService = new ChatService(pageRepository, aiService, conversationRepository, chatMessageRepository, securityContextUtil);
+        chatService = new ChatService(
+                pageRepository, aiService, conversationRepository,
+                chatMessageRepository, securityContextUtil, ragRetrievalService);
         user = new User("Ali", "Yilmaz", "ali@test.com", "hashed");
         user.setId(1L);
     }
 
     @Test
-    void newConversationReturnsGeneratedIdAndPersistsAuthorizedPagesInSingleBatch() {
+    void newConversationCombinesSelectedNotesAndComplementaryRagChunks() {
         when(securityContextUtil.getAuthenticatedUser()).thenReturn(user);
         when(conversationRepository.save(any(Conversation.class))).thenAnswer(inv -> {
             Conversation c = inv.getArgument(0);
@@ -67,16 +75,26 @@ class ChatServiceTest {
 
         when(pageRepository.findAllAuthorizedWithAttachments(eq(Set.of(10L, 20L)), eq(1L)))
                 .thenReturn(List.of(p1, p2));
+        when(ragRetrievalService.retrieveRelevantChunks(eq(1L), eq("Özetle"), eq(Set.of(10L, 20L))))
+                .thenReturn(List.of(new RetrievedChunk(30L, "Grup Notu 3", 0, "Ek RAG bilgisi", 0.84)));
         when(chatMessageRepository.findByConversationIdOrderByCreatedDateAsc(eq(42L), any()))
                 .thenReturn(Collections.emptyList());
-        when(aiService.generateResponse(eq("Özetle"), anyList(), anyList()))
-                .thenReturn("İşte özet");
+        when(aiService.generateResponse(any(ChatContext.class)))
+                .thenReturn("İşte birleşik özet");
 
         ChatResponse response = chatService.handleChatWithContext("Özetle", Arrays.asList(10L, 20L, 10L), null);
 
         assertNotNull(response.conversationId(), "Yeni sohbette conversationId null dönmemeli");
         assertEquals(42L, response.conversationId());
-        assertEquals("İşte özet", response.response());
+        assertEquals("İşte birleşik özet", response.response());
+
+        ArgumentCaptor<ChatContext> ctxCaptor = ArgumentCaptor.forClass(ChatContext.class);
+        verify(aiService).generateResponse(ctxCaptor.capture());
+        ChatContext sentCtx = ctxCaptor.getValue();
+        assertEquals(2, sentCtx.selectedNotes().size());
+        assertEquals(1, sentCtx.retrievedChunks().size());
+        assertEquals(30L, sentCtx.retrievedChunks().get(0).pageId());
+
         verify(pageRepository, times(1)).findAllAuthorizedWithAttachments(anyCollection(), eq(1L));
         verify(chatMessageRepository, times(2)).save(any());
     }
@@ -92,7 +110,6 @@ class ChatServiceTest {
 
         Page p1 = new Page("Not 1", "İçerik 1");
         p1.setId(10L);
-        // Only page 10 is returned as authorized; page 999 is unauthorized/missing
         when(pageRepository.findAllAuthorizedWithAttachments(anyCollection(), eq(1L)))
                 .thenReturn(List.of(p1));
 
@@ -100,19 +117,22 @@ class ChatServiceTest {
                 () -> chatService.handleChatWithContext("Merhaba", List.of(10L, 999L), null));
 
         verifyNoInteractions(aiService);
+        verifyNoInteractions(ragRetrievalService);
     }
 
     @Test
-    void nullPageIdsHandledCleanlyForGeneralChat() {
+    void nullPageIdsStillPerformsRagRetrievalAndFallsBackCleanly() {
         when(securityContextUtil.getAuthenticatedUser()).thenReturn(user);
         when(conversationRepository.save(any(Conversation.class))).thenAnswer(inv -> {
             Conversation c = inv.getArgument(0);
             c.setId(7L);
             return c;
         });
+        when(ragRetrievalService.retrieveRelevantChunks(eq(1L), eq("Selam"), eq(Collections.emptySet())))
+                .thenReturn(Collections.emptyList());
         when(chatMessageRepository.findByConversationIdOrderByCreatedDateAsc(eq(7L), any()))
                 .thenReturn(Collections.emptyList());
-        when(aiService.generateResponse(eq("Selam"), eq(Collections.emptyList()), anyList()))
+        when(aiService.generateResponse(any(ChatContext.class)))
                 .thenReturn("Merhaba!");
 
         ChatResponse response = chatService.handleChatWithContext("Selam", null, null);
@@ -120,5 +140,6 @@ class ChatServiceTest {
         assertEquals(7L, response.conversationId());
         assertEquals("Merhaba!", response.response());
         verifyNoInteractions(pageRepository);
+        verify(ragRetrievalService).retrieveRelevantChunks(eq(1L), eq("Selam"), eq(Collections.emptySet()));
     }
 }

@@ -101,9 +101,9 @@ Uygulamayı çalıştırmadan önce mutlaka çözülmesi gereken, staged dosyala
   * **Dosya:** `src/main/java/com/example/demo/Bussiness/GeminiServiceImpl.java`
   * **Çözüm:** Tekil not (`20.000` karakter), metin eki (`10.000` karakter) ve toplam bağlam (`60.000` karakter) bütçesi tanımlanarak dev `@Lob TEXT` notlarda token taşması engellendi.
 
-- [ ] **[P3] `IAiService` imzasını RAG/Streaming için genişletilebilir hale getir**
-  * **Dosya:** `src/main/java/com/example/demo/Bussiness/IAiService.java`
-  * **Çözüm:** 3 ayrı parametre yerine `ChatContext` record/DTO yapısına geç ve ileride `chatModel.stream(...)` (SSE) desteğini ekle.
+- [x] **[P3] `IAiService` imzasını RAG/Streaming için genişletilebilir hale getir**
+  * **Dosyalar:** `IAiService.java`, `ChatContext.java`, `SelectedNoteContext.java`, `RetrievedChunk.java`
+  * **Çözüm:** `ChatContext(userMessage, selectedNotes, retrievedChunks, history)` taşıyıcı record yapısına geçildi (geriye dönük default adaptör metodu korunarak).
 
 ---
 
@@ -216,9 +216,9 @@ Aşağıdaki maddeler dışarıdan bakıldığında "kusur" veya "standart dış
 5. `GeminiServiceImpl` prompt (`SystemMessage`), MIME tipi, düz metin okuma ve bağlam bütçesi iyileştirmelerini uygula. *(Tamamlandı)*
 6. Temel birim/güvenlik testlerini yaz. *(Tamamlandı — İstek üzerine `AddFileStorage` branch'i `main` ile birleştirilmedi)*
 
-### Faz 4 – RAG Mimarisi (P3 / Yeni Özellik)
-* Faz 1–3 tamamlandıktan sonra [`RAG_PLAN.md`](./RAG_PLAN.md) içindeki adımlarla ilerle:
-  1. Veritabanını Postgres + `pgvector` olarak sabitle (Flyway ile).
-  2. Tenant filtreli `document_chunk` tablosu + `EmbeddingModel` entegrasyonu.
-  3. Asenkron chunking & indexing pipeline (`PageService` event'leri ile).
-  4. Tenant filtreli top-k retrieval + manuel seçilen notlarla birleştirme + streaming.
+### Faz 4 – RAG Mimarisi (P3 / Yeni Özellik) ✅ *Kod & Test Altyapısı Tamamlandı (DB bağlantı geçişi bekliyor)*
+* [`RAG_PLAN.md`](./RAG_PLAN.md) kapsamındaki tüm RAG katmanları kodlandı:
+  - [x] `docker-compose.yml` (`pgvector/pgvector:pg16`), `RagProperties` ve `PgVectorSchemaInitializer` (`vector` eklentisi + `document_chunk` tablosu + HNSW indeksi; MySQL üzerindeyken çökmeden güvenli fallback).
+  - [x] Anlam bütünlüğünü koruyan `TextChunker`, `DocumentChunkRepository` ve `@TransactionalEventListener(AFTER_COMMIT)` + `@Async` tabanlı `RagIndexingService` (`PageService` / `GroupService` create/update/delete/group değişimi + başlangıç backfill desteği).
+  - [x] Tenant filtreli (`user_id` + `group_members`) top-K kosinüs benzerliği araması (`RagRetrievalService`), varsayılan `notep.rag.combine-with-manual=false` (elle `pageIds` seçiliyken 0 ekstra RAG tokenı), birleşik `ChatContext` akışı ve `18/18` birim testi (`RagModuleTest` dahil).
+  - [ ] **Kalan tek adım (DB Konfigürasyonu):** Lokal / prod veritabanı bağlantısını PostgreSQL (`pgvector`) olarak aktif etmek.

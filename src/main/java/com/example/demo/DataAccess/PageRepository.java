@@ -40,4 +40,7 @@ public interface PageRepository extends JpaRepository<Page, Long> {
             + "LEFT JOIN g.members m "
             + "WHERE p.id IN :pageIds AND (p.user.id = :userId OR m.id = :userId)")
     List<Page> findAllAuthorizedWithAttachments(@Param("pageIds") Collection<Long> pageIds, @Param("userId") Long userId);
+
+    @Query("SELECT p FROM Page p JOIN FETCH p.user LEFT JOIN FETCH p.group WHERE p.id = :pageId")
+    Optional<Page> findByIdWithOwnerAndGroup(@Param("pageId") Long pageId);
 }

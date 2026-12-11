@@ -40,19 +40,19 @@
 
 | # | Kural | Açıklama |
 | - | ----- | -------- |
-| K1 | **Kayıt benzersizliği:** | E-posta **VE** isim aynı olan ikinci bir kullanıcı kaydedilemez. |
+| K1 | **Kayıt benzersizliği:** | Aynı **e-posta** adresiyle ikinci bir kullanıcı kaydedilemez (`existsByEMail`). |
 | K2 | **Parola güvenliği:** | Tüm parolalar (kullanıcı ve grup) BCrypt ile hash'lenerek saklanır. Düz metin asla veritabanına yazılmaz. |
-| K3 | **Kimlik doğrulama:** | Korumalı tüm uç noktalar `Authorization: Bearer <token>` başlığı ile JWT token gerektirir. |
-| K4 | **Not sahipliği:** | Bir notu yalnızca **sahibi** güncelleyebilir, silebilir, gruba ekleyebilir/çıkarabilir veya dosya yükleyebilir. |
-| K5 | **Grup erişimi:** | Bir grubun içeriğini yalnızca **üyeler** görüntüleyebilir. Üye olmayanlar güvenlik ihlali hatası alır. |
+| K3 | **Kimlik doğrulama:** | `/api/auth/register` ve `/api/auth/login` (ile Swagger) dışındaki tüm uç noktalar `Authorization: Bearer <token>` başlığı ile JWT token gerektirir (`STATELESS`). |
+| K4 | **Not sahipliği:** | Bir notu yalnızca **sahibi** güncelleyebilir, silebilir, gruba ekleyebilir/çıkarabilir veya dosya yükleyebilir (`@PreAuthorize("@appSecurity.isPageOwner(...)")`). |
+| K5 | **Grup erişimi:** | Bir grubun içeriğini yalnızca **üyeler** görüntüleyebilir. Üye olmayanlar `403 Access Denied` alır (`@PreAuthorize("@appSecurity.isGroupMember(...)")`). |
 | K6 | **Gruba katılım:** | Bir gruba katılabilmek için **grup adı** ve **doğru parola** gereklidir. |
 | K7 | **Grup oluşturma:** | Grubu oluşturan kullanıcı otomatik olarak grubun ilk üyesi olur. |
-| K8 | **Not-grup ilişkisi:** | Bir not **en fazla bir gruba** ait olabilir (veya hiçbir gruba ait olmayabilir). |
-| K9 | **AI bağlam erişimi:** | AI sohbetinde bağlam olarak yalnızca kullanıcının **sahip olduğu** veya **üyesi olduğu gruba ait** notlar kullanılabilir. |
+| K8 | **Not-grup ilişkisi:** | Bir not **en fazla bir gruba** ait olabilir (veya hiçbir gruba ait olmayabilir). Grup silinse bile notlar silinmez (`@PreRemove` ile gruptan ayrılır). |
+| K9 | **AI bağlam erişimi:** | AI sohbetinde hem manuel seçilen notlarda hem RAG vektör aramasında yalnızca kullanıcının **sahip olduğu** veya **üyesi olduğu gruba ait** notlar kullanılabilir. |
 | K10 | **Sohbet sahipliği:** | Bir sohbet oturumuna (conversation) yalnızca **sahibi** erişebilir, görüntüleyebilir ve silebilir. |
-| K11 | **Sohbet bağlamı:** | Aynı sohbete devam edilirken geçmişte seçilen sayfalar, yeni istekte `pageIds` gönderilmezse AI'a iletilmez (bağlam her istekte yeniden belirlenir). |
-| K12 | **Not silme:** | Bir not silinirken Supabase'deki tüm ekli dosyaları da silinir. |
-| K13 | **Grup üyesi güncelleme yetkisi:** | Bir grup üyesi, **sahibi olduğu ve belirtilen gruba ait** bir notu, üyesi olduğu grup üzerinden güncelleyebilir (`findByIdAndUserIdAndGroupId` ile doğrulanır). |
+| K11 | **Sohbet bağlamı & RAG:** | `pageIds` gönderilirse (varsayılan `notep.rag.combine-with-manual=false`) AI yalnızca seçilen notlara odaklanır; `pageIds` boş/null ise **RAG** (`pgvector`) otomatik olarak ilgili not parçalarını getirir. |
+| K12 | **Not silme:** | Bir not silinirken Supabase'deki tüm ekli dosyaları ve `document_chunk` vektörleri de silinir. |
+| K13 | **Grup üyesi güncelleme yetkisi:** | Bir grup üyesi, **sahibi olduğu ve belirtilen gruba ait** bir notu, üyesi olduğu grup üzerinden güncelleyebilir (`@PreAuthorize` + `findByIdAndGroupId`). |
 | K14 | **Grup parolası:** | Grup parolası değiştirilemez; görüntülenemez; yalnızca BCrypt ile doğrulanır. |
 | K15 | **Kullanıcı profili:** | Kullanıcı yalnızca **parolasını** güncelleyebilir. İsim, soyisim ve e-posta değiştirilemez. |
 
@@ -67,13 +67,11 @@
 **İş Akışı:**
 
 1. Kullanıcı `UserRequest` gönderir: `{ name, surName, eMail, password }`
-2. **Benzersizlik kontrolü:** `existsByEMailAndName()` ile e-posta **ve** isim aynı olan kullanıcı var mı kontrol edilir:
+2. **Benzersizlik kontrolü:** `existsByEMail()` ile aynı e-posta adresine sahip kullanıcı var mı kontrol edilir:
    - Varsa → `"This User Already Existed."` hatası fırlatılır (400).
 3. Parola **BCrypt** ile hash'lenir.
 4. Kullanıcı veritabanına kaydedilir.
 5. Başarılı yanıt: `{ "message": "Kullanıcı oluşturuldu." }`
-
-**Önemli:** Benzersizlik kontrolü yalnızca e-posta değil, **e-posta + isim** kombinasyonu üzerinden yapılır. (Veritabanında e-posta sütunu `unique = true` olduğu için aynı e-posta ile farklı isimde kayıt olmaya çalışmak veritabanı hatasına yol açabilir — bkz. Bilinen Sorunlar.)
 
 ### 3.2 Giriş Yapma (Login)
 
@@ -83,9 +81,9 @@
 
 1. Kullanıcı `LoginRequest` gönderir: `{ eMail, password }`
 2. E-posta ile kullanıcı aranır:
-   - Bulunamazsa → `"User not found"` hatası (400).
+   - Bulunamazsa → `ResourceNotFoundException("User not found")` (**404**).
 3. Parola `passwordEncoder.matches()` ile doğrulanır:
-   - **Eşleşmezse** → `"Hatalı şifre ya da e-posta!"` hatası (400).
+   - **Eşleşmezse** → `"Hatalı şifre ya da e-posta!"` hatası (**400**).
    - **Eşleşirse** → JWT token üretilir (subject = e-posta, geçerlilik: 5 saat).
 4. Yanıt olarak **yalnızca ham JWT token** (düz metin, JSON değil) döner.
 
@@ -95,8 +93,7 @@
 
 **Uç Nokta:** `GET /api/auth/me` *(JWT gerekli)*
 
-- `SecurityContextHolder` üzerinden e-posta alınır.
-- Kullanıcı veritabanından yüklenir.
+- `SecurityContextUtil.getAuthenticatedUser()` üzerinden giriş yapan kullanıcı bulunur.
 - `UserResponse` döner: `{ id, name, surName, eMail }`
 
 ### 3.4 Parola Güncelleme
@@ -106,9 +103,10 @@
 **İş Akışı:**
 
 1. Kullanıcı `UserUpdateRequest` gönderir: `{ password }`
-2. Yeni parola BCrypt ile hash'lenir.
-3. `updatePasswordByEmail()` sorgusu ile e-posta bazlı doğrudan veritabanı güncellemesi yapılır.
-4. Başarılı yanıt: `{ "message": "Kullanıcı güncelleme başarılı." }`
+2. `SecurityContextUtil.getAuthenticatedUserEMail()` ile e-posta alınır.
+3. Yeni parola BCrypt ile hash'lenir.
+4. `updatePasswordByEmail()` sorgusu ile e-posta bazlı doğrudan veritabanı güncellemesi yapılır.
+5. Başarılı yanıt: `{ "message": "Kullanıcı güncelleme başarılı." }`
 
 **Kısıtlar:** Yalnızca parola güncellenir. İsim, soyisim ve e-posta değiştirilemez.
 
@@ -143,10 +141,9 @@
 
 **İş Kuralları:**
 
-- `findByIdAndUserId()` sorgusu kullanılır → yalnızca notun **sahibi** güncelleyebilir.
-- Not bulunamazsa veya kullanıcı sahibi değilse → `"Page not found"` hatası (400).
+- `@PreAuthorize("@appSecurity.isPageOwner(#pageId, authentication.name)")` ile yalnızca notun **sahibi** güncelleyebilir (aksi halde **403 Access Denied**).
 - `PageMapper.updateEntityWithResponse()` yalnızca `title`, `content` ve `lastUpdateDate` alanlarını günceller.
-- Notun sahibi (`user`), grubu (`group`) ve oluşturma tarihi (`createdDate`) **değiştirilmez**.
+- Güncelleme sonrasında `PageIndexEvent(UPSERT)` yayınlanır ve RAG vektörleri arka planda yenilenir.
 
 ### 4.4 Not Silme
 
@@ -154,12 +151,10 @@
 
 **İş Akışı:**
 
-1. Not ID ile bulunur; bulunamazsa → `"Page not found with id: <email>"` hatası.
-2. **Sahiplik kontrolü:** `page.getUser().geteMail()` ile giriş yapan kullanıcının e-postası karşılaştırılır.
-   - **Eşleşmezse** → `"GÜVENLİK İHLALİ: Başkasına ait bir notu silemezsiniz!"` hatası (400).
-3. Eşleşirse → notun tüm ekli dosyaları Supabase'den silinir (`storageService.deleteFile()`).
-4. Not veritabanından silinir.
-5. Başarılı yanıt: `{ "message": "Silme işlemi başarılı." }`
+1. **Sahiplik kontrolü:** `@PreAuthorize("@appSecurity.isPageOwner(#pageId, authentication.name)")` — sahibi değilse **403 Access Denied**.
+2. Notun tüm ekli dosyaları Supabase'den silinir (`storageService.deleteFile()`).
+3. Not veritabanından silinir ve `PageIndexEvent(DELETE)` ile RAG indeksinden kaldırılır.
+4. Başarılı yanıt: `{ "message": "Silme işlemi başarılı." }`
 
 ### 4.5 Notu Gruba Ekleme
 
@@ -167,16 +162,8 @@
 
 **İş Kuralları:**
 
-| Koşul | Sonuç |
-| ----- | ----- |
-| Not bulunamazsa veya kullanıcı sahibi değilse | `"Page is not exist or You are not owner."` hatası |
-| Grup bulunamazsa | `"Group is not found."` hatası |
-| Kullanıcı grubun üyesi değilse | `"You are not member of this group!"` hatası |
-| Tüm kontroller geçerse | Not grup ilişkisi kurulur |
-
-**İş Mantığı Detayı:**
-- `page.setGroup(group)` ile notun grubu atanır.
-- `group.getPages().add(page)` ile grubun not listesine eklenir (çift yönlü ilişki).
+- `@PreAuthorize("@appSecurity.isPageOwner(#pageId, authentication.name) and @appSecurity.isGroupMember(#groupId, authentication.name)")` ile kullanıcının hem notun sahibi hem de hedef grubun üyesi olması doğrulanır (aksi halde **403 Access Denied**).
+- `page.setGroup(group)` ve `group.getPages().add(page)` ile ilişki kurulur; sonrasında `PageIndexEvent(GROUP_CHANGED)` ile `document_chunk.group_id` güncellenir.
 - Not zaten başka bir gruptaysa, grup referansı **üzerine yazılır** (bir not en fazla bir gruba ait olabilir).
 
 ### 4.6 Notu Gruptan Çıkarma
@@ -185,24 +172,19 @@
 
 **İş Kuralları:**
 
-| Koşul | Sonuç |
-| ----- | ----- |
-| Not bulunamazsa veya kullanıcı sahibi değilse | `"Page is not exist or You are not owner."` hatası |
-| Not hiçbir gruba ait değilse | `"Page doesn't have a group"` hatası |
-| Kullanıcı grubun üyesi değilse | `"You are not member of this group!"` hatası |
-| Tüm kontroller geçerse | Not grup ilişkisi kaldırılır |
+- `@PreAuthorize("@appSecurity.isPageOwner(#pageId, authentication.name)")` ile sahiplik doğrulanır (**403 Access Denied**).
+- Not hiçbir gruba ait değilse → `"Page doesn't have a group"` (**400**).
+- İlişki kaldırıldıktan sonra `PageIndexEvent(GROUP_CHANGED)` ile `document_chunk.group_id = null` yapılır.
 
-### 4.7 Gruptaki Notu Güncelleme (Grup Üyesi Yetkisi)
+### 4.7 Gruptaki Notu Güncelleme (Grup Üyesi + Sahip Yetkisi)
 
 **Uç Nokta:** `PUT /api/groups/{id}/pages/{pageId}` *(JWT gerekli)*
 
 **İş Kuralları:**
 
-1. `existsByIdAndMembersId(groupId, userId)` ile kullanıcının grup üyeliği kontrol edilir.
-   - Üye değilse → `"You are not member of this group!"` hatası.
-2. **Sahiplik + grup aitliği kontrolü:** Üye ise not, `findByIdAndUserIdAndGroupId(pageId, userId, groupId)` ile doğrulanır — **not hem kullanıcının sahibi olduğu hem de belirtilen gruba ait olmalıdır**.
-   - Değilse → `"Page not found or you are not owner!"` hatası.
-3. `PageMapper.updateEntityWithResponse()` ile not güncellenir.
+1. `@PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name) and @appSecurity.isPageOwner(#pageId, authentication.name)")` ile kullanıcının hem grup üyesi hem de notun sahibi olduğu doğrulanır (**403 Access Denied**).
+2. `findByIdAndGroupId(pageId, groupId)` ile notun gerçekten belirtilen gruba ait olduğu doğrulanır (aksi halde `ResourceNotFoundException` → **404**).
+3. `PageMapper.updateEntityWithResponse()` ile not güncellenir ve `PageIndexEvent(UPSERT)` yayınlanır.
 
 ---
 
@@ -234,9 +216,8 @@
 
 **İş Kuralları:**
 
-1. Grup ID ile bulunur; bulunamazsa → `"Grup Bulunamadı!"` hatası.
-2. **Üyelik kontrolü:** Kullanıcının ID'si grubun üye listesinde var mı kontrol edilir.
-   - **Üye değilse** → `"GUVENLIK IHLALI:Uyesı olmadıgınız bır grubun ıcerıgını goremezsınız!"` hatası.
+1. `@PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name)")` ile üyelik kontrol edilir (üye değilse **403 Access Denied**).
+2. Grup ID ile bulunur; bulunamazsa → `"Grup Bulunamadı!"` hatası.
 3. Üye ise grup detayı (üyeler + notlar) döner.
 
 ### 5.4 Gruba Katılma
@@ -268,7 +249,7 @@
 4. Grup kaydedilir.
 5. Başarılı yanıt: `{ "message": "Ayrılma işlemi başarılı." }`
 
-**Not:** Gruptan ayrılmak, gruba ait notları **silmez** veya kullanıcının sahipliğini değiştirmez. Notlar sahiplerinde kalır.
+**Not:** Gruptan ayrılmak, gruba ait notları **silmez** veya kullanıcının sahipliğini değiştirmez. Ayrıca `Group` entity'sindeki `@PreRemove` kancası sayesinde bir grup silinse bile notlar silinmez (`group = null` olarak ayrılır).
 
 ---
 
@@ -318,7 +299,8 @@
 | ----- | -------- |
 | **Conversation** | Çoklu mesaj (multi-turn) sohbet oturumu. Kullanıcıya aittir. |
 | **ChatMessage** | Tek bir sohbet mesajı. `Role.USER` (kullanıcı) veya `Role.ASSISTANT` (AI) olabilir. |
-| **Bağlam (Context)** | AI'a iletilen not içerikleri: `title`, `content`, `fileUrls`. |
+| **Bağlam (ChatContext)** | Manuel seçilen notlar (`SelectedNoteContext`), RAG ile bulunan not parçaları (`RetrievedChunk`) ve geçmiş mesajları taşıyan birleşik paket. |
+| **RAG (`pgvector`)** | `pageIds` boşken (veya `combine-with-manual=true` iken) kullanıcının kendi ve grup notlarından kosinüs benzerliğiyle en alakalı `top-k` parçayı getiren katman. |
 | **Geçmiş (History)** | Sohbetin son 20 mesajı, AI'a bağlam olarak iletilir. |
 
 ### 7.2 Sohbet Gönderme
@@ -336,56 +318,38 @@
 
 **İş Akışı (Adım Adım):**
 
-1. **Kimlik Doğrulama:** `SecurityContextHolder` üzerinden kullanıcı bulunur.
+1. **Kimlik Doğrulama:** `SecurityContextUtil.getAuthenticatedUser()` üzerinden kullanıcı bulunur.
 
 2. **Oturum Yönetimi:**
    - `conversationId` **verilmişse**:
      - `findByIdAndUserId(conversationId, userId)` ile sahiplik doğrulanır.
-     - Kullanıcının kendi oturumu değilse → `"Geçersiz oturum veya yetkisiz erişim! ID: <id>"` hatası.
+     - Kullanıcının kendi oturumu değilse → `SecurityException` (**403 Forbidden**).
    - `conversationId` **verilmemişse** (null):
-     - **Yeni Conversation** oluşturulur.
-     - Başlık: Mesajın ilk 30 karakteri + `"..."` (mesaj 30 karakterden uzunsa).
-     - Örn: `"Bu notlar hakkında ne düşünüyorsun?"` → başlık `"Bu notlar hakkında ne düşünüyorsun?"`
+     - **Yeni Conversation** oluşturulur ve kaydedilir (başlık: mesajın ilk 30 karakteri + `"..."`).
 
-3. **Notları Conversation'a Bağlama:**
-   - `pageRepository.findAllById(pageIds)` ile seçilen notlar çekilir.
-   - `conversation.setPages(pages)` ile notlar `Conversation.pages` ilişkisine kaydedilir (ManyToMany).
+3. **Not Erişim Kontrolü ve `conversation_pages` Eşleştirme:**
+   - `pageIds` içindeki null'lar atlanır ve tekrarlar `LinkedHashSet` ile temizlenir.
+   - `PageRepository.findAllAuthorizedWithAttachments(uniquePageIds, userId)` ile tüm seçilen notlar + ekleri **tek `JOIN FETCH` sorgusunda** çekilir (sahip VEYA grup üyesi filtresiyle).
+   - İstenen ID'lerden herhangi biri yetkisiz veya yoksa → `SecurityException` (**403 Forbidden**).
+   - Yalnızca doğrulanmış notlar `conversation.setPages(authorizedPages)` ile kaydedilir.
 
-4. **Not Bağlamlarını Toplama:**
-   - `pageIds` boş veya null ise → bağlam yok (genel sohbet).
-   - `pageIds` dolu ise her not için:
-     - `findByIdAndUserOrGroupMember(pageId, userId)` ile erişim kontrolü yapılır.
-     - **Erişim koşulları:**
-       - Notun sahibi kullanıcıysa **VEYA**
-       - Notun ait olduğu grubun üyesiyse.
-     - Erişim yoksa → `"Not bulunamadı! Id: <pageId>"` hatası.
-     - Erişim varsa bağlam paketi oluşturulur:
-       ```java
-       { "title": "...", "content": "...", "fileUrls": ["...", "..."] }
-       ```
+4. **RAG Vektör Araması (`RagRetrievalService`):**
+   - Varsayılan olarak `notep.rag.combine-with-manual=false` olduğu için kullanıcı `pageIds` seçmişse RAG atlanır (0 ekstra token).
+   - `pageIds` boş/null ise (ve `pgvector` hazırsa) soru `text-embedding-004` ile embed edilip `DocumentChunkRepository.searchSimilarAuthorizedChunks()` üzerinden **tenant filtreli** (`user_id` + `group_members`) `top-k` parça getirilir.
 
 5. **Mesaj Geçmişini Yükleme:**
-   - Sohbetin **son 20 mesajı** kronolojik sırayla (en eskiden en yeniye) çekilir.
-   - Token yönetimi için 20 mesaj sınırı uygulanır.
+   - Sohbetin **son 20 mesajı** kronolojik sırayla (`PageRequest.of(0, 20)`) çekilir.
 
-6. **AI Yanıtı Üretme:**
-   - `IAiService.generateResponse(userMessage, contexts, history)` çağrılır.
-   - GeminiServiceImpl:
-     - **System Prompt** oluşturur: AI'a NoteP asistanı rolü verilir, Türkçe yanıt vermesi istenir.
-     - **Bağlam metni** oluşturur: Seçilen notlar `--- NOT 1 ---` formatında prompt'a eklenir.
-     - **Medya dosyaları** yükler: Notlara ekli dosyaların URL'lerinden `UrlResource` ile `Media` nesneleri oluşturulur (görsel, PDF, metin vb.).
-     - **Geçmiş mesajları** Spring AI mesajlarına dönüştürür: `ChatMessage` → `UserMessage`/`AssistantMessage`.
-     - **Prompt** oluşturur: `SystemMessage` + geçmiş mesajlar + mevcut kullanıcı mesajı + medyalar.
-     - `ChatModel.call(prompt)` ile Gemini 2.5 Flash'a gönderir.
+6. **AI Yanıtı Üretme (`IAiService.generateResponse(ChatContext)`):**
+   - `GeminiServiceImpl`:
+     - Doğrudan `SystemMessage` kullanır (`SystemPromptTemplate` kullanılmadığı için `{...}` içeren kod notları çökmez).
+     - Tekil notları `20.000`, metin eklerini `10.000`, toplam bağlamı `60.000` karakter bütçesiyle sınırlar.
+     - Desteklenen görseller (`png`, `jpeg`, `webp`, `gif`) ve `pdf`'leri multimodal `Media` olarak ekler; `.txt`/`.md`/`.csv`/`.json` eklerini metin olarak bağlama yazar; okunamayan ikili dosyaları (`.docx`, `.xlsx`, `.zip`) dürüstçe etiketler.
+     - Geçmiş mesajları (`UserMessage`/`AssistantMessage`) ve mevcut mesajı `ChatModel.call(prompt)` ile Gemini 2.5 Flash'a gönderir.
 
-7. **Mesajları Kaydetme:**
-   - Kullanıcı mesajı `Role.USER` olarak kaydedilir.
-   - AI yanıtı `Role.ASSISTANT` olarak kaydedilir.
-
-8. **Yanıt:**
-   ```json
-   { "conversationId": 1, "response": "AI yanıt metni" }
-   ```
+7. **Mesajları Kaydetme ve Yanıt:**
+   - Kullanıcı (`Role.USER`) ve AI (`Role.ASSISTANT`) mesajları kaydedilir.
+   - `ChatResponse(conversation.getId(), aiResponse)` döner (yeni sohbette üretilen gerçek ID döner).
 
 ### 7.3 Sohbet Listeleme
 
@@ -421,10 +385,10 @@
 | **Geçmiş sınırı** | Son 20 mesaj AI'a iletilir (token yönetimi) |
 | **Bağlam notu erişimi** | Sahip VEYA grup üyesi |
 | **Sohbet erişimi** | Yalnızca sahibi |
-| **Medya formatları** | PNG, JPEG, WebP, PDF, TXT (diğerleri varsayılan olarak PNG MIME ile denenir) |
+| **Medya formatları** | Görsel (`png`, `jpeg`, `webp`, `gif`) ve `pdf` → `Media`; `.txt`/`.md`/`.csv`/`.json` → metin; diğer ikili dosyalar → `[doğrudan okunamayan dosya biçimi]` |
 | **Dil** | AI Türkçe yanıt verir |
-| **Bağlam formatı** | `--- NOT n ---`, `Başlık:`, `İçerik:`, `Ekli Dosya Adresleri:` |
-| **Dosya yükleme hatası** | Dosya indirilemezse atlanır, sohbet devam eder (kritik hata değil) |
+| **Bağlam formatı** | `=== KULLANICININ SEÇTİĞİ NOTLAR ===` ve `=== OTOMATİK BULUNAN İLGİLİ NOT PARÇALARI (RAG) ===` |
+| **Dosya yükleme hatası** | Dosya indirilemezse SLF4J warn loglanır ve sohbet devam eder (kritik hata değil) |
 
 ---
 
@@ -434,12 +398,13 @@
 
 ```
 İstek → JWTFilter → Authorization: Bearer <token> → Token doğrula
-     → SecurityContextHolder'a kullanıcı e-postası yaz → Servis katmanı kullanıcıyı bulur
+     → SecurityContextHolder'a kullanıcı e-postası yaz → SecurityContextUtil / @PreAuthorize (@appSecurity) kontrol eder
 ```
 
-- **JWT süresi:** 5 saat
+- **JWT süresi:** 5 saat (`SessionCreationPolicy.STATELESS`)
 - **JWT içeriği:** subject = e-posta
-- **Hedef:** Tüm `/api/auth/**` hariç tüm uç noktalar JWT gerektirir
+- **Hedef:** `/api/auth/register`, `/api/auth/login` ve Swagger uçları dışındaki tüm uç noktalar (`/api/auth/me` ve `/api/auth/update` dahil) JWT gerektirir.
+- **Hata kodları (`GlobalExceptionHandler`):** `401` (`AuthenticationException`), `403` (`AccessDeniedException` / `SecurityException`), `404` (`ResourceNotFoundException`), `400` (`@Valid` + iş kuralı hataları).
 
 ### 8.2 Yetkilendirme Matrisi (Authorization)
 
@@ -675,30 +640,25 @@ Proje kodunda tespit edilen iş mantığı açıkları ve riskler:
 - **Durum:** `GET /api/groups/{id}/pages` uç noktası (`GroupService.getPages()`) artık `groupRepository.existsByIdAndMembersId(id, userId)` ile **üyelik kontrolü** yapıyor.
 - **Çözüm:** Üye olmayan kullanıcılar `"You are not member of this group!"` hatası alıyor.
 
-### 11.3 E-posta Benzersizlik Kontrolü Tutarsız
+### ~~11.3 E-posta Benzersizlik Kontrolü Tutarsız~~ ✅ DÜZELTİLDİ
 
-- **Durum:** Kayıt sırasında benzersizlik kontrolü `existsByEMailAndName()` (e-posta + isim) ile yapılıyor, ancak veritabanında `eMail` sütunu `unique = true` olduğu için aynı e-posta ile farklı isimde kayıt olmaya çalışmak `DataIntegrityViolationException` hatasına yol açabilir.
-- **Öneri:** Benzersizlik kontrolü yalnızca e-posta üzerinden yapılmalı.
+- **Durum:** Kayıt sırasında benzersizlik kontrolü `userRepository.existsByEMail()` ile yalnızca e-posta üzerinden yapılıyor (Faz 2).
 
 ### ~~11.4 Grup Üyeliği Doğrulaması Yalnızca Güncelleme Akışını Korur~~ ✅ DÜZELTİLDİ
 
-- **Durum:** Hem `PUT /api/groups/{id}/pages/{pageId}` hem de `GET /api/groups/{id}/pages` uç noktaları artık `existsByIdAndMembersId()` ile üyelik kontrolü yapıyor. Gruptan ayrılan kullanıcılar bu uç noktaları **kullanamaz**.
-- **Çözüm:** `GroupService.getPages()` içine üyelik kontrolü eklendi (M2 düzeltmesiyle birlikte).
+- **Durum:** Hem `PUT /api/groups/{id}/pages/{pageId}` hem de `GET /api/groups/{id}/pages` uç noktaları `@PreAuthorize("@appSecurity.isGroupMember(...)")` ile korunuyor.
 
 ### 11.5 Kullanıcı Profili Güncellenemiyor
 
-- **Durum:** Kullanıcı yalnızca parola güncelleyebiliyor; isim, soyisim ve e-posta değiştirilemiyor. E-posta değiştirilemediği için kullanıcılar hesap bilgilerini güncelleyemiyor.
+- **Durum:** Kullanıcı yalnızca parola güncelleyebiliyor; isim, soyisim ve e-posta değiştirilemiyor (e-posta JWT `subject` olarak kullanıldığı için bilinçli kural K15).
 
 ### ~~11.6 Yeni Sohbette Bağlam Notları İletilmiyor~~ ✅ DÜZELTİLDİ
 
-- **Durum:** `ChatService.handleChatWithContext()` artık `conversation.setPages(pages)` ile seçilen notları `Conversation.pages` ilişkisine kaydediyor.
-- **Çözüm:** `pageRepository.findAllById(pageIds)` ile notlar çekilip `conversation.setPages(pages)` çağrılıyor.
-- **Not:** `findAllById()` erişim kontrolü yapmadan tüm notları çeker; ancak bağlam oluşturma aşamasında `findByIdAndUserOrGroupMember()` ile erişim kontrolü ayrıca yapılmaktadır.
+- **Durum:** `ChatService.handleChatWithContext()` önce `findAllAuthorizedWithAttachments()` ile yetki ve ekleri tek sorguda doğruluyor, ardından yalnızca yetkili sayfaları `conversation.setPages(authorizedPages)` ile kaydediyor.
 
-### 11.7 Medya MIME Tipi Tahmini
+### ~~11.7 Medya MIME Tipi Tahmini~~ ✅ DÜZELTİLDİ
 
-- **Durum:** Bilinmeyen uzantılı dosyalar (`GeminiServiceImpl`) varsayılan olarak `image/png` MIME tipiyle gönderiliyor.
-- **Risk:** PDF dışındaki belgeler (örn. `.docx`, `.xlsx`) yanlış MIME tipiyle iletilir ve AI tarafından doğru işlenmeyebilir.
+- **Durum:** `GeminiServiceImpl.resolveMimeType()` artık DB'deki `fileType` bilgisini ve uzantıyı kullanıyor; bilinmeyen ikili dosyaları `image/png` yerine `application/octet-stream` olarak sınıflandırıp okunamayan dosya olarak işaretliyor.
 
 ### 11.8 `GROUP_PAGES` Tablo Birleşimi (Bilinen TODO)
 
@@ -727,31 +687,24 @@ Bu üç kavram; kayıt/giriş akışları, not CRUD işlemleri, grup yönetimi, 
 | ~~M1~~ | ~~🔴 Yüksek~~ | `GroupService.updatePageOfGroup()` | ~~Grup üyeliği + not sahipliği doğrulanıyor ama notun o gruba ait olduğu kontrol edilmiyor~~ | ✅ **DÜZELTİLDİ** — Artık `findByIdAndUserIdAndGroupId(pageId, userId, groupId)` kullanılıyor; notun hem sahibi hem de belirtilen gruba ait olması doğrulanıyor. |
 | ~~M2~~ | ~~🔴 Yüksek~~ | `GroupService.getPages()` | ~~Üyelik kontrolü yapılmadan grup notları listeleniyor~~ | ✅ **DÜZELTİLDİ** — Artık `existsByIdAndMembersId(id, userId)` ile üyelik kontrolü yapılıyor; üye olmayanlar `"You are not member of this group!"` hatası alıyor. |
 
-| M3 | 🟠 Orta | `UserService.register()` / `UserRepository.existsByEMailAndName()` | E-posta benzersizlik kontrolü tutarsız | ❌ **AÇIK** — Kod `eMail + name` kombinasyonunu kontrol eder ancak DB'de `eMail` sütunu `unique = true`. Aynı e-posta ile farklı isimde kayıt denemesi `DataIntegrityViolationException` fırlatır. (Bölüm 11.3) |
+| ~~M3~~ | ~~🟠 Orta~~ | `UserService.register()` / `UserRepository.existsByEMail()` | ~~E-posta benzersizlik kontrolü tutarsız~~ | ✅ **DÜZELTİLDİ** — Artık `existsByEMail()` ile kontrol ediliyor (Faz 2). |
 
-| ~~M4~~ | ~~🟠 Orta~~ | `ChatService.handleChatWithContext()` / `Conversation` | ~~Yeni sohbette `Conversation.pages` (ManyToMany) ilişkisi hiçbir yerde set edilmiyor~~ | ✅ **DÜZELTİLDİ** — Artık `conversation.setPages(pages)` ile seçilen notlar `Conversation.pages` ilişkisine kaydediliyor. (Bölüm 11.6) |
+| ~~M4~~ | ~~🟠 Orta~~ | `ChatService.handleChatWithContext()` / `Conversation` | ~~Yeni sohbette `Conversation.pages` ilişkisi set edilmiyor~~ | ✅ **DÜZELTİLDİ** — Yetki doğrulamasından geçen sayfalar `conversation.setPages(authorizedPages)` ile kaydediliyor. |
 
-| M5 | 🟠 Orta | `ChatService.handleChatWithContext()` | Yeni sohbet oluşturulduğunda `ChatResponse`'ta **yanlış conversationId dönebiliyor** | ❌ **AÇIK** — Koddaki `return new ChatResponse(conversationId, aiResponse)` ifadesi parametre olarak gelen `conversationId`'yi (null olabilir) döndürür; yeni oluşturulan sohbetin gerçek ID'si (`conversation.getId()`) yerine. Bu, yeni sohbette `conversationId: null` dönmesine yol açar. |
+| ~~M5~~ | ~~🟠 Orta~~ | `ChatService.handleChatWithContext()` | ~~Yeni sohbet oluşturulduğunda `ChatResponse`'ta yanlış `conversationId` dönüyor~~ | ✅ **DÜZELTİLDİ** — Artık `return new ChatResponse(conversation.getId(), aiResponse)` döndürülüyor (Faz 2). |
 
-| M6 | 🟡 Düşük | `PageService.deleteById()` | Hata mesajında **yanlış değişken kullanılıyor** | ❌ **AÇIK** — `"Page not found with id: " + eMail` — hata mesajında not ID'si yerine kullanıcının e-postası yazılıyor. (Bölüm 4.4) |
-| M7 | 🟡 Düşük | `GroupService.joinGroup()` | Gruba katılma başarılı olduğunda **group kaydedilmiyor** açıkça | ❌ **AÇIK** — `group.getMembers().add(u)` yapılıyor ancak `groupRepository.save()` çağrılmıyor (`@Transactional` sayesinde JPA dirty-checking ile kaydedilir, ancak işlem açık değilse risk vardır). |
-| M8 | 🟡 Düşük | `GeminiServiceImpl.generateResponse()` | Bilinmeyen dosya uzantıları **varsayılan olarak `image/png`** MIME tipiyle gönderiliyor | ❌ **AÇIK** — `.docx`, `.xlsx` vb. dosyalar yanlış MIME tipiyle AI'a iletilir ve doğru işlenmeyebilir. (Bölüm 11.7) |
-| M9 | 🟡 Düşük | `PageService.addToGroup()` | Not zaten bir gruptaysa, yeni gruba eklenirken **eski gruptan çıkarılmıyor** | ❌ **AÇIK** — `page.setGroup(newGroup)` yapılır ama eski grubun `pages` listesinden not silinmez. Çift yönlü ilişki tutarsız kalır. (Bölüm 4.5) |
-| M10 | 🟡 Düşük | `GroupService.leaveFromGroup()` | Gruptan ayrılma işleminde **kullanıcının `groups` listesi** `u.getGroups().remove(group)` ile düzeltiliyor | ❌ **AÇIK** — `User.groups` ilişkisi Lazy yüklüyse (default ManyToMany Lazy), bu erişim `LazyInitializationException` fırlatabilir. |
-| M11 | 🟡 Düşük | `PageService.removeFromGroup()` | Notu gruptan çıkarırken **üyelik kontrolünden önce** notun bulunması gerekir; ancak gruptan çıkaran kullanıcı notun sahibi olmalı | ❌ **AÇIK** — Grup üyeleri (sahip olmayanlar) bu uç noktayı kullanamaz — mantıksal olarak grup üyesi olan herkesin, gruba ait bir notu gruptan çıkarabilmesi beklenebilir. |
-| M12 | 🟡 Düşük | `ChatService.getConversationMessages()` | Kullanıcı, sohbet mesajlarını görüntülemeden **önce `sahipliği doğruluyor** ama `Conversation` yüklenmiyor | ❌ **AÇIK** — `existByIdAndUserId()` sadece boolean döner; mesaj listesi yüklenirken konuşmanın gerçekten kullanıcıya ait olduğu veritabanı düzeyinde doğrulanmıyor. |
+| ~~M6~~ | ~~🟡 Düşük~~ | `PageService.deleteById()` | ~~Hata mesajında yanlış değişken kullanılıyor~~ | ✅ **DÜZELTİLDİ** — Artık `pageId` kullanılıyor (`"Page not found with id :" + pageId`). |
+| ~~M7~~ | ~~🟡 Düşük~~ | `GroupService.joinGroup()` | ~~Gruba katılma başarılı olduğunda group açıkça `save()` edilmiyor~~ | ✅ **DÜZELTİLDİ** — Açık `groupRepository.save(group)` ve ID tabanlı üyelik kontrolü eklendi. |
+| ~~M8~~ | ~~🟡 Düşük~~ | `GeminiServiceImpl.generateResponse()` | ~~Bilinmeyen dosya uzantıları varsayılan `image/png` gönderiliyor~~ | ✅ **DÜZELTİLDİ** — `resolveMimeType()` ile gerçek tür tespit ediliyor; okunamayan ikili dosyalar medya olarak gönderilmiyor (Faz 3). |
+| ~~M9~~ | ~~🟡 Düşük~~ | `PageService.addToGroup()` | ~~Not zaten bir gruptaysa, yeni gruba eklenirken eski gruptan çıkarılmıyor~~ | ✅ **DÜZELTİLDİ** — Yeni gruba geçmeden önce eski grubun `pages` koleksiyonundan (initialize edilmişse) çıkarılıyor. |
+| ~~M10~~ | ~~🟡 Düşük~~ | `GroupService.leaveFromGroup()` | ~~Gruptan ayrılmada `u.getGroups().remove(group)` Lazy riski taşıyor~~ | ✅ **DÜZELTİLDİ** — `Hibernate.isInitialized(u.getGroups())` kontrolü ve ID bazlı `removeIf` ile güvenli hale getirildi. |
+| M11 | 🟡 Düşük | `PageService.removeFromGroup()` | Gruptan çıkarmak için **yalnızca not sahibi** yetkili | ℹ️ **Bilinçli Kural (`K4`)** — `@PreAuthorize("@appSecurity.isPageOwner(#pageId, authentication.name)")` ile kasıtlı olarak sadece not sahibine izin verilir. |
+| M12 | 🟡 Düşük | `ChatService.getConversationMessages()` | `existsByIdAndUserId()` boolean kontrolü ile sahiplik doğrulanıyor | ℹ️ **Yeterli** — Mesajları çekmeden önce sohbetin kullanıcıya ait olduğunu doğrular. |
 
 ### Durum Dağılımı
 
-- ✅ **Düzeltildi (3):** M1, M2, M4 — Güvenlik açıkları ve veri tutarlılığı sorunları kapatıldı.
-- 🟠 **Orta (2):** M3, M5 — Veri tutarlılığı ve işlevsellik sorunları (açık).
-- 🟡 **Düşük (7):** M6–M12 — Hata mesajı, ilişki bakımı ve iyileştirme önerileri (açık).
-
-### Kalan En Kritik 3 Düzeltme Önerisi
-
-1. **M5:** `return new ChatResponse(conversation.getId(), aiResponse)` şeklinde düzeltilmeli — böylece yeni sohbette gerçek conversation ID döner.
-2. **M3:** Benzersizlik kontrolü yalnızca e-posta üzerinden yapılmalı (`existsByEMail()`).
-3. **M6:** `deleteById()` hata mesajındaki `eMail` değişkeni not ID'si ile değiştirilmeli.
+- ✅ **Düzeltildi (10):** M1, M2, M3, M4, M5, M6, M7, M8, M9, M10 — Bilinçli tercih dışındaki tüm mantık ve ilişki hataları kapatıldı.
+- ℹ️ **Bilinçli Tercih / Yeterli (2):** M11, M12.
 
 ---
 

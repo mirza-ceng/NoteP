@@ -22,6 +22,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 import com.example.demo.ExceptionHandling.ResourceNotFoundException;
+import com.example.demo.Rag.PageIndexEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -41,6 +43,7 @@ public class GroupService {
     private final PageMapper pageMapper;
     private final GroupMapper groupMapper;
     private final SecurityContextUtil securityContextUtil;
+    private final ApplicationEventPublisher eventPublisher;
 
     public GroupService(GroupRepository groupRepository,
             BCryptPasswordEncoder passwordEncoder,
@@ -48,7 +51,8 @@ public class GroupService {
             UserMapper userMapper,
             PageMapper pageMapper,
             GroupMapper groupMapper,
-            SecurityContextUtil securityContextUtil) {
+            SecurityContextUtil securityContextUtil,
+            ApplicationEventPublisher eventPublisher) {
         this.groupRepository = groupRepository;
         this.pageRepository = pageRepository;
         this.pageMapper = pageMapper;
@@ -56,6 +60,7 @@ public class GroupService {
         this.groupMapper = groupMapper;
         this.passwordEncoder = passwordEncoder;
         this.securityContextUtil = securityContextUtil;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -106,11 +111,14 @@ public class GroupService {
         String password = joinReq.getPassword();
         Group group = groupRepository.findByName(groupName).orElseThrow(() -> new RuntimeException("Grup Bulunamadı!"));
         User u = securityContextUtil.getAuthenticatedUser();
-        if (group.getMembers().contains(u)) {
+        boolean alreadyMember = group.getMembers().stream()
+                .anyMatch(m -> m == u || (m.getId() != null && m.getId().equals(u.getId())));
+        if (alreadyMember) {
             throw new RuntimeException("KULLANICI ZATEN GRUBA UYE!");
         }
         if (passwordEncoder.matches(password, group.getPassword())) {
             group.getMembers().add(u);
+            groupRepository.save(group);
         } else {
             throw new RuntimeException("YANLIS SIFRE GIRDINIZ!");
         }
@@ -122,8 +130,10 @@ public class GroupService {
     public void leaveFromGroup(Long groupId) {
         User u = securityContextUtil.getAuthenticatedUser();
         Group group = groupRepository.findById(groupId).orElseThrow(() -> new RuntimeException("This group doesn't exist!"));
-        group.getMembers().remove(u);
-        u.getGroups().remove(group);
+        group.getMembers().removeIf(m -> m == u || (m.getId() != null && m.getId().equals(u.getId())));
+        if (org.hibernate.Hibernate.isInitialized(u.getGroups()) && u.getGroups() != null) {
+            u.getGroups().removeIf(g -> g == group || (g.getId() != null && g.getId().equals(group.getId())));
+        }
         groupRepository.save(group);
 
     }
@@ -146,6 +156,7 @@ public class GroupService {
         pageMapper.updateEntityWithResponse(originPage, pageReq);
 
         pageRepository.save(originPage);
+        eventPublisher.publishEvent(new PageIndexEvent(originPage.getId(), PageIndexEvent.Action.UPSERT));
     }
 
 }

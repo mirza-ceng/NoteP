@@ -1,5 +1,8 @@
 package com.example.demo.Bussiness;
 
+import com.example.demo.DTOs.ChatContext;
+import com.example.demo.DTOs.RetrievedChunk;
+import com.example.demo.DTOs.SelectedNoteContext;
 import com.example.demo.Entities.ChatMessage;
 import com.example.demo.Entities.Role;
 import java.io.InputStream;
@@ -9,7 +12,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,7 +27,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.MimeTypeUtils;
 
 /**
- * Google Gemini implementation of {@link IAiService} using Spring AI ChatModel.
+ * Google Gemini implementation of {@link IAiService} using Spring AI ChatModel,
+ * combining manually selected notes (with multimodal attachments) and RAG-retrieved chunks.
  */
 @Service
 public class GeminiServiceImpl implements IAiService {
@@ -49,7 +52,7 @@ public class GeminiServiceImpl implements IAiService {
             Sen NoteP uygulamasının akıllı not asistanısın.
             Kurallar:
             1. Kullanıcıya her zaman nazik, net ve Türkçe yanıt ver (kullanıcı açıkça başka bir dil istemedikçe).
-            2. Sana sağlanan not içeriklerini ve ekli medya/metin dosyalarını dikkatlice inceleyerek yanıt üret.
+            2. Bağlamda iki kaynak bulunabilir: "KULLANICININ SEÇTİĞİ NOTLAR" ve "OTOMATİK BULUNAN İLGİLİ NOT PARÇALARI (RAG)". Her ikisini de dikkate alarak doğru, kaynak not başlığıyla tutarlı yanıt üret.
             3. Ekli görsel veya PDF dosyaları sana multimodal medya olarak iletilmişse içeriklerini doğrudan analiz et.
             4. Bağlamda "[doğrudan okunamayan dosya biçimi]" olarak işaretlenmiş bir ek varsa içeriğini uydurma; dosya adını ve türünü belirterek içeriğin doğrudan okunamadığını dürüstçe açıkla.
             """;
@@ -61,84 +64,87 @@ public class GeminiServiceImpl implements IAiService {
     }
 
     @Override
-    public String generateResponse(String userMessage, List<Map<String, Object>> contexts, List<ChatMessage> history) {
+    public String generateResponse(ChatContext chatContext) {
         List<Media> mediaList = new ArrayList<>();
         StringBuilder contextBuilder = new StringBuilder();
 
-        if (contexts == null || contexts.isEmpty()) {
-            contextBuilder.append("Kullanıcı şu an herhangi bir not seçmedi. Genel bir sohbet yürütüyorsun.");
+        List<SelectedNoteContext> selectedNotes = chatContext.selectedNotes();
+        List<RetrievedChunk> retrievedChunks = chatContext.retrievedChunks();
+
+        if (selectedNotes.isEmpty() && retrievedChunks.isEmpty()) {
+            contextBuilder.append("Kullanıcı şu an herhangi bir not seçmedi ve soruyla eşleşen bir RAG not parçası bulunamadı. Genel bir sohbet yürütüyorsun.");
         } else {
-            for (int i = 0; i < contexts.size(); i++) {
-                if (contextBuilder.length() >= MAX_TOTAL_CONTEXT_CHARS) {
-                    contextBuilder.append("\n[Toplam bağlam uzunluk sınırına ulaşıldığı için kalan notlar kısaltıldı.]\n");
-                    break;
+            if (!selectedNotes.isEmpty()) {
+                contextBuilder.append("=== KULLANICININ SEÇTİĞİ NOTLAR ===\n");
+                for (int i = 0; i < selectedNotes.size(); i++) {
+                    if (contextBuilder.length() >= MAX_TOTAL_CONTEXT_CHARS) {
+                        contextBuilder.append("\n[Toplam bağlam uzunluk sınırına ulaşıldığı için kalan notlar kısaltıldı.]\n");
+                        break;
+                    }
+
+                    SelectedNoteContext note = selectedNotes.get(i);
+                    String title = (note.title() != null && !note.title().isBlank()) ? note.title() : "(Başlıksız)";
+                    String rawContent = note.content() != null ? note.content() : "";
+                    String content = truncate(rawContent, MAX_SINGLE_NOTE_CHARS, "\n...[not içeriği uzunluk sınırı nedeniyle kısaltıldı]...");
+
+                    int remainingBudget = MAX_TOTAL_CONTEXT_CHARS - contextBuilder.length();
+                    if (content.length() > remainingBudget) {
+                        content = truncate(content, Math.max(0, remainingBudget), "\n...[toplam bağlam sınırı nedeniyle kısaltıldı]...");
+                    }
+
+                    contextBuilder.append(String.format("\n--- SEÇİLİ NOT %d ---\n", i + 1));
+                    contextBuilder.append("Başlık: ").append(title).append("\n");
+                    contextBuilder.append("İçerik: ").append(content).append("\n");
+
+                    for (SelectedNoteContext.AttachmentItem att : note.attachments()) {
+                        handleSingleAttachment(att.fileName(), att.fileUrl(), att.fileType(), contextBuilder, mediaList);
+                    }
                 }
+            }
 
-                Map<String, Object> ctx = contexts.get(i);
-                String title = ctx.get("title") != null ? String.valueOf(ctx.get("title")) : "(Başlıksız)";
-                String rawContent = ctx.get("content") != null ? String.valueOf(ctx.get("content")) : "";
-                String content = truncate(rawContent, MAX_SINGLE_NOTE_CHARS, "\n...[not içeriği uzunluk sınırı nedeniyle kısaltıldı]...");
-
-                int remainingBudget = MAX_TOTAL_CONTEXT_CHARS - contextBuilder.length();
-                if (content.length() > remainingBudget) {
-                    content = truncate(content, Math.max(0, remainingBudget), "\n...[toplam bağlam sınırı nedeniyle kısaltıldı]...");
+            if (!retrievedChunks.isEmpty() && contextBuilder.length() < MAX_TOTAL_CONTEXT_CHARS) {
+                contextBuilder.append("\n=== OTOMATİK BULUNAN İLGİLİ NOT PARÇALARI (RAG) ===\n");
+                for (int i = 0; i < retrievedChunks.size(); i++) {
+                    if (contextBuilder.length() >= MAX_TOTAL_CONTEXT_CHARS) {
+                        contextBuilder.append("\n[Toplam bağlam sınırına ulaşıldığı için kalan RAG parçaları eklenmedi.]\n");
+                        break;
+                    }
+                    RetrievedChunk chunk = retrievedChunks.get(i);
+                    String chunkHeader = String.format(
+                            "\n--- İLGİLİ PARÇA %d (Not: %s | Benzerlik: %.2f) ---\n",
+                            i + 1,
+                            chunk.pageTitle() != null ? chunk.pageTitle() : "#" + chunk.pageId(),
+                            chunk.similarity()
+                    );
+                    int remainingBudget = MAX_TOTAL_CONTEXT_CHARS - contextBuilder.length() - chunkHeader.length();
+                    if (remainingBudget <= 50) {
+                        break;
+                    }
+                    String chunkBody = truncate(chunk.content(), remainingBudget, "\n...[kısaltıldı]...");
+                    contextBuilder.append(chunkHeader).append(chunkBody).append("\n");
                 }
-
-                contextBuilder.append(String.format("\n--- NOT %d ---\n", i + 1));
-                contextBuilder.append("Başlık: ").append(title).append("\n");
-                contextBuilder.append("İçerik: ").append(content).append("\n");
-
-                processAttachments(ctx, contextBuilder, mediaList);
             }
         }
 
         List<Message> messages = new ArrayList<>();
-        // Use SystemMessage directly instead of SystemPromptTemplate so notes containing '{' or '}' code blocks never break template parsing
         messages.add(new SystemMessage(SYSTEM_INSTRUCTION + "\nBağlam:\n" + contextBuilder));
 
-        if (history != null && !history.isEmpty()) {
-            for (ChatMessage chatMessage : history) {
-                if (chatMessage.getRole() == Role.USER) {
-                    messages.add(new UserMessage(chatMessage.getContent()));
-                } else if (chatMessage.getRole() == Role.ASSISTANT) {
-                    messages.add(new AssistantMessage(chatMessage.getContent()));
-                }
+        for (ChatMessage chatMessage : chatContext.history()) {
+            if (chatMessage.getRole() == Role.USER) {
+                messages.add(new UserMessage(chatMessage.getContent()));
+            } else if (chatMessage.getRole() == Role.ASSISTANT) {
+                messages.add(new AssistantMessage(chatMessage.getContent()));
             }
         }
 
         UserMessage currentUserMessage = UserMessage.builder()
-                .text(userMessage)
+                .text(chatContext.userMessage())
                 .media(mediaList)
                 .build();
         messages.add(currentUserMessage);
 
         Prompt prompt = new Prompt(messages);
         return chatModel.call(prompt).getResult().getOutput().getText();
-    }
-
-    @SuppressWarnings("unchecked")
-    private void processAttachments(Map<String, Object> ctx, StringBuilder contextBuilder, List<Media> mediaList) {
-        List<Map<String, String>> attachmentMetas = (List<Map<String, String>>) ctx.get("attachments");
-        if (attachmentMetas != null && !attachmentMetas.isEmpty()) {
-            for (Map<String, String> meta : attachmentMetas) {
-                handleSingleAttachment(
-                        meta.get("fileName"),
-                        meta.get("fileUrl"),
-                        meta.get("fileType"),
-                        contextBuilder,
-                        mediaList
-                );
-            }
-            return;
-        }
-
-        // Fallback when only raw fileUrls are supplied
-        List<String> urls = (List<String>) ctx.get("fileUrls");
-        if (urls != null) {
-            for (String urlStr : urls) {
-                handleSingleAttachment(extractFileNameFromUrl(urlStr), urlStr, null, contextBuilder, mediaList);
-            }
-        }
     }
 
     private void handleSingleAttachment(String fileName, String urlStr, String declaredMimeType,

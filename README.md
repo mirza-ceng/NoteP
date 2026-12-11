@@ -1,291 +1,259 @@
 # NoteP
 
-NoteP, Spring Boot ile gelistirilmis JWT tabanli bir not ve grup yonetimi backend projesidir. Kullanici kaydi/girisi, kisisel not olusturma, notlari listeleme, guncelleme, silme, notlari sifreli gruplara ekleme, dosya (attachment) yukleme ve yapay zeka destekli sohbet (Google Gemini) gibi temel islemleri destekler.
+NoteP, Spring Boot ile geliştirilmiş JWT tabanlı bir not, grup yönetimi ve yapay zeka destekli sohbet backend projesidir. Kullanıcı kaydı/girişi, kişisel not yönetimi, parola korumalı gruplar, Supabase S3 dosya ekleri (attachment), Google Gemini 2.5 Flash ile multimodal sohbet ve PostgreSQL `pgvector` tabanlı **RAG (Retrieval-Augmented Generation)** özelliklerini destekler.
 
-## Ozellikler
+## Özellikler
 
-- Kullanici kaydi ve girisi
-- BCrypt ile parola hashleme
-- JWT ile kimlik dogrulama
-- Kisisel not olusturma, listeleme, guncelleme ve silme
-- Grup olusturma ve sifre ile gruba katilma
-- Notlari gruba ekleme ve gruptan cikarma
-- Notlara dosya (attachment) ekleme ve silme
-- Supabase S3 uyumlu storage ile dosya saklama
-- DTO tabanli request/response modeli
-- Bean Validation destegi
-- Swagger/OpenAPI dokumantasyonu
-- **Google Gemini AI ile akilli sohbet** (notlara baglamla soru sorabilme, dosya iceriklerini analiz etme)
-- **Coklu mesaj (multi-turn) sohbet gecmisi** (Conversation ve ChatMessage entity'leri ile kalici diyalog)
+- Kullanıcı kaydı ve girişi (BCrypt parola hashleme + JWT kimlik doğrulama)
+- `@EnableMethodSecurity` ve `@PreAuthorize` tabanlı bildirimli (declarative) sahiplik / grup üyeliği yetkilendirmesi
+- Kişisel not oluşturma, listeleme, güncelleme ve silme
+- Parola korumalı grup oluşturma, gruba katılma ve gruptan ayrılma
+- Notları gruba ekleme/çıkarma (grup üyeleri gruptaki notları okuyabilir; yalnızca not sahibi kendi notunu güncelleyebilir)
+- Notlara dosya (attachment) yükleme ve silme (Supabase S3 uyumlu depolama)
+- Bean Validation (`@Valid`) ve ayrıştırılmış HTTP hata kodları (`400` / `401` / `403` / `404` / `500`)
+- Swagger / OpenAPI 3 dokümantasyonu (Bearer JWT destekli)
+- **Google Gemini 2.5 Flash ile akıllı sohbet:**
+  - Çoklu mesaj (**multi-turn**) sohbet geçmişi (`Conversation` / `ChatMessage`, son 20 mesaj bağlamı)
+  - Multimodal ek dosya analizi (görseller, PDF'ler ve düz metin ekleri)
+  - **PostgreSQL `pgvector` tabanlı RAG:** Kişisel ve üye olunan grup notlarının asenkron parçalanıp (`TextChunker`) embed edilmesi (`text-embedding-004`) ve tenant filtreli kosinüs benzerliği araması
 
 ## Teknolojiler
 
 - Java 21
 - Spring Boot 3.3.4
 - Spring Web MVC
-- Spring Security
-- Spring Data JPA
-- Spring Data REST
-- MySQL / PostgreSQL
-- JJWT 0.12.5
+- Spring Security + JJWT 0.12.5 (`STATELESS` JWT)
+- Spring Data JPA / Hibernate + Spring JDBC (`NamedParameterJdbcTemplate`)
+- PostgreSQL (+ `pgvector` eklentisi) / MySQL (lokal geçiş desteği)
+- Spring AI 1.1.0-M3 (Google Gemini 2.5 Flash & `text-embedding-004`)
+- AWS SDK S3 v2 (Supabase S3 uyumlu API)
 - Springdoc OpenAPI 2.6.0 / Swagger UI
-- Lombok
-- AWS SDK S3 (Supabase S3 uyumlu API)
-- **Spring AI 1.1.0-M3 (Google Gemini 2.5 Flash)**
-- Maven
+- Lombok, JUnit 5, Mockito, Docker Compose, Maven Wrapper
 
 ## Gereksinimler
 
-- Java 21 veya uzeri
-- Maven Wrapper proje icinde mevcut oldugu icin ayrica Maven kurulu olmasi zorunlu degildir
-- MySQL veya PostgreSQL Server
-- **Google Gemini API anahtari** (AI sohbet ozelligi icin, opsiyonel)
+- Java 21 veya üzeri
+- Maven Wrapper proje içinde mevcuttur (`mvnw` / `mvnw.cmd`)
+- **Docker** (RAG için önerilen `pgvector/pgvector:pg16` konteyneri) veya PostgreSQL / MySQL sunucusu
+- **Google Gemini API anahtarı** (`GOOGLE_GENAI_API_KEY`)
+- **Supabase S3** depolama bilgileri (dosya ekleri için)
 
-## Konfigurasyon
+## Konfigürasyon ve Profil Yapısı
 
-Uygulama varsayilan olarak `src/main/resources/application.properties` dosyasindaki ayarlari kullanir.
+Proje ayarları 4 dosyaya ayrılmıştır:
 
-Temel ayarlar:
+| Dosya | Git'te Takip | Açıklama |
+| --- | --- | --- |
+| `src/main/resources/application.properties` | Evet | Ortak ayarlar, ortam değişkeni eşlemeleri ve `notep.rag.*` parametreleri |
+| `src/main/resources/application-dev.properties` | Evet | Varsayılan yerel geliştirme profili (`show-sql=true`, `DEBUG`/`TRACE` logları) |
+| `src/main/resources/application-prod.properties` | Evet | Üretim profili (`SPRING_PROFILES_ACTIVE=prod`; `show-sql=false`, `INFO`/`WARN` logları) |
+| `src/main/resources/application-local.properties` (veya `.env`) | Hayır (`.gitignore`) | Yerelde kullanılan gizli anahtarlar (`DB_PASSWORD`, `JWT_SECRET`, `Supabase_Storage_*`, `GOOGLE_GENAI_API_KEY`) |
+
+### `application.properties` Özeti
 
 ```properties
-spring.datasource.url=jdbc:mysql://localhost:3306/notep_db?createDatabaseIfNotExist=true
-spring.datasource.username=root
-spring.datasource.password=...
+spring.application.name=NoteP
+spring.profiles.active=${SPRING_PROFILES_ACTIVE:dev}
+spring.config.import=optional:file:.env[.properties],optional:classpath:application-local.properties
+
+# 1. Veritabanı (Render'da DB_URL varsa PostgreSQL, yoksa lokal varsayılan)
+spring.datasource.url=${DB_URL:jdbc:mysql://localhost:3306/notep_db?createDatabaseIfNotExist=true}
+spring.datasource.username=${DB_USERNAME:root}
+spring.datasource.password=${DB_PASSWORD:}
+spring.datasource.driver-class-name=
+spring.jpa.database-platform=${DB_DIALECT:org.hibernate.dialect.MySQLDialect}
+
+# 2. Sunucu & JWT
 server.port=${PORT:8081}
-jwt.secretSTR=...
-springdoc.enable-data-rest=false
+jwt.secretSTR=${JWT_SECRET}
 
-# Supabase S3 Storage
-supabase.s3.endpoint=https://<project>.supabase.co/storage/v1/s3
-supabase.s3.region=eu-central-1
-supabase.s3.access-key=...
-supabase.s3.secret-key=...
-supabase.s3.bucket-name=notep-attachments
+# 3. Supabase Storage (S3 API)
+supabase.s3.endpoint=${Supabase_Storage_Endpoint}
+supabase.s3.region=${Supabase_Storage_Region:eu-central-1}
+supabase.s3.access-key=${Supabase_Storage_Access_Key}
+supabase.s3.secret-key=${Supabase_Storage_Secret_Key}
+supabase.s3.bucket-name=${Supabase_Storage_Bucket_Name:notep-attachments}
 
+# 4. Dosya Boyut Sınırları
 spring.servlet.multipart.max-file-size=10MB
 spring.servlet.multipart.max-request-size=15MB
 
-# Spring AI - Google Gemini
-spring.ai.google.genai.api-key=${GOOGLE_GENAI_API_KEY}
+# 5. Spring AI - Google Gemini (Chat + Embedding)
+spring.ai.google.genai.api-key=${GOOGLE_GENAI_API_KEY:}
 spring.ai.google.genai.chat.options.model=gemini-2.5-flash
+spring.ai.google.genai.embedding.api-key=${GOOGLE_GENAI_API_KEY:}
+spring.ai.google.genai.embedding.text.options.model=${GEMINI_EMBEDDING_MODEL:text-embedding-004}
+
+# 6. RAG (pgvector) Ayarları
+notep.rag.enabled=${RAG_ENABLED:true}
+notep.rag.embedding-dimension=${RAG_EMBEDDING_DIM:768}
+notep.rag.chunk-size=${RAG_CHUNK_SIZE:1200}
+notep.rag.chunk-overlap=${RAG_CHUNK_OVERLAP:180}
+notep.rag.top-k=${RAG_TOP_K:5}
+notep.rag.similarity-threshold=${RAG_SIMILARITY_THRESHOLD:0.55}
+notep.rag.backfill-on-startup=${RAG_BACKFILL_ON_STARTUP:true}
+notep.rag.combine-with-manual=${RAG_COMBINE_WITH_MANUAL:false}
 ```
 
-Not: Render gibi ortamlarda PostgreSQL kullanilir. O durumda `spring.datasource.url`, `spring.datasource.username` ve `spring.datasource.password` degerleri environment variable olarak verilmelidir.
+### Önemli RAG Ayarları (`notep.rag.*`)
 
-Guvenlik notu: Gercek ortamda veritabani sifresi ve JWT secret gibi hassas degerleri dogrudan repo icinde tutmak yerine environment variable veya secret manager ile yonetmek daha dogrudur.
+| Özellik | Env Değişkeni | Varsayılan | Açıklama |
+| --- | --- | --- | --- |
+| `notep.rag.enabled` | `RAG_ENABLED` | `true` | RAG indeksleme ve vektör araması ana anahtarı |
+| `notep.rag.combine-with-manual` | `RAG_COMBINE_WITH_MANUAL` | `false` | `false` iken kullanıcı elle `pageIds` seçtiğinde RAG atlanır (0 ekstra token); `pageIds` boşken RAG otomatik devreye girer |
+| `notep.rag.top-k` | `RAG_TOP_K` | `5` | Sorgu başına getirilecek en fazla ilgili parça (chunk) sayısı |
+| `notep.rag.similarity-threshold` | `RAG_SIMILARITY_THRESHOLD` | `0.55` | Minimum kosinüs benzerlik eşiği (`0.0–1.0`); ilgisiz sorularda gereksiz bağlam eklenmesini önler |
+| `notep.rag.chunk-size` | `RAG_CHUNK_SIZE` | `1200` | Parça başına hedef maksimum karakter uzunluğu |
+| `notep.rag.chunk-overlap` | `RAG_CHUNK_OVERLAP` | `180` | Ardışık parçalar arasındaki örtüşme (karakter) |
+| `notep.rag.embedding-dimension` | `RAG_EMBEDDING_DIM` | `768` | Embedding vektör boyutu (`text-embedding-004` için `768`) |
+| `notep.rag.backfill-on-startup` | `RAG_BACKFILL_ON_STARTUP` | `true` | Uygulama açılışında henüz indekslenmemiş mevcut notları arka planda indeksler |
 
-## Calistirma
+### Yerel Gizli Anahtar Dosyası (`application-local.properties` örneği)
+
+```properties
+DB_PASSWORD=...
+JWT_SECRET=en-az-32-karakterlik-guclu-gizli-anahtar
+Supabase_Storage_Endpoint=https://<project>.supabase.co/storage/v1/s3
+Supabase_Storage_Region=eu-central-1
+Supabase_Storage_Access_Key=...
+Supabase_Storage_Secret_Key=...
+GOOGLE_GENAI_API_KEY=...
+```
+
+> **Üretim (Render) Notu:** Render panelinde `SPRING_PROFILES_ACTIVE=prod`, `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DIALECT=org.hibernate.dialect.PostgreSQLDialect`, `JWT_SECRET`, `GOOGLE_GENAI_API_KEY` ve `Supabase_Storage_*` ortam değişkenleri tanımlanmalıdır.
+
+## Çalıştırma
+
+### 1. (Opsiyonel – RAG için) Docker ile PostgreSQL + `pgvector` Başlatma
+
+```bash
+docker compose up -d
+```
+
+PostgreSQL (`pgvector/pgvector:pg16`) `localhost:5432` üzerinde `notep_db` veritabanıyla ayağa kalkar. Uygulama PostgreSQL'e bağlandığında `vector` eklentisini, `document_chunk` tablosunu ve HNSW kosinüs indeksini otomatik oluşturur. *(PostgreSQL yerine MySQL kullanılıyorsa uygulama çökmeden uyarı logu basar ve manuel not bağlamıyla çalışmaya devam eder.)*
+
+### 2. Spring Boot Uygulamasını Başlatma
 
 Windows:
-
 ```bash
 .\mvnw.cmd spring-boot:run
 ```
 
 Linux/macOS:
-
 ```bash
 ./mvnw spring-boot:run
 ```
 
-Uygulama varsayilan olarak su adreste calisir:
-
-```text
-http://localhost:8081
-```
-
-Not: Root `/` endpoint'i tanimli olmadigi ve guvenlik altinda oldugu icin `http://localhost:8081/` adresinde 403 gorulebilir. API ve Swagger endpointleri kullanilmalidir.
-
-Proje [Render](https://render.com) uzerinde PostgreSQL ile deploy edilmistir. Degisiklikler GitHub'a pushlandiktan sonra otomatik olarak derlenir ve deploy edilir.
+Varsayılan adres: `http://localhost:8081`
 
 ## Swagger / OpenAPI
 
-Swagger UI:
+- **Swagger UI:** `http://localhost:8081/swagger-ui.html`
+- **OpenAPI JSON:** `http://localhost:8081/v3/api-docs`
 
-```text
-http://localhost:8081/swagger-ui.html
-```
+JWT gerektiren uç noktaları Swagger üzerinden test etmek için:
+1. `POST /api/auth/register` ile kullanıcı oluşturun.
+2. `POST /api/auth/login` ile ham JWT token alın.
+3. Swagger UI'daki `Authorize` butonuna tıklayıp token'ı girin.
 
-OpenAPI JSON:
+## Kimlik Doğrulama
 
-```text
-http://localhost:8081/v3/api-docs
-```
-
-JWT gerektiren endpointleri Swagger uzerinden test etmek icin:
-
-1. `/api/auth/register` ile kullanici olustur.
-2. `/api/auth/login` ile token al.
-3. Swagger UI'daki `Authorize` butonuna tikla.
-4. Token'i gir.
-5. Korumali endpointleri test et.
-
-## Kimlik Dogrulama
-
-Public endpointler:
-
+Herkese açık uç noktalar:
 - `POST /api/auth/register`
 - `POST /api/auth/login`
+- `/swagger-ui/**`, `/v3/api-docs/**`
 
-Diger endpointler JWT token gerektirir.
+Diğer tüm uç noktalar (`/api/auth/me` ve `/api/auth/update` dahil) `Authorization: Bearer <jwt-token>` başlığı gerektirir (`SessionCreationPolicy.STATELESS`).
 
-Header formati:
+## API Uç Noktaları
 
-```http
-Authorization: Bearer <jwt-token>
-```
+### Auth (`/api/auth`)
 
-## API Endpointleri
+| Method | Endpoint | Auth | Açıklama |
+| --- | --- | --- | --- |
+| POST | `/api/auth/register` | Hayır | Yeni kullanıcı kaydı (e-posta tekilliği kontrolü) |
+| POST | `/api/auth/login` | Hayır | Kullanıcı girişi (ham string JWT döner) |
+| PUT | `/api/auth/update` | Evet | Giriş yapan kullanıcının şifresini güncelleme |
+| GET | `/api/auth/me` | Evet | Giriş yapan kullanıcının profil bilgileri |
 
-### Auth
+### Pages (`/api/pages`) — *Tümü JWT gerektirir*
 
-| Method | Endpoint | Aciklama |
+| Method | Endpoint | Açıklama |
 | --- | --- | --- |
-| POST | `/api/auth/register` | Yeni kullanici kaydi |
-| POST | `/api/auth/login` | Kullanici girisi ve JWT token alma |
-| PUT | `/api/auth/update` | Giris yapan kullaniciyi guncelleme (sifre) |
-| GET | `/api/auth/me` | Giris yapan kullanicinin profil bilgileri |
+| POST | `/api/pages/save` | Yeni not oluşturma |
+| GET | `/api/pages/my-list` | Giriş yapan kullanıcının notlarını listeleme |
+| PUT | `/api/pages/{id}` | Not güncelleme (yalnızca sahibi) |
+| DELETE | `/api/pages/{id}` | Not ve ekli S3 dosyalarını silme (yalnızca sahibi) |
+| PUT | `/api/pages/{pageId}/add-to-group/{groupId}` | Notu gruba ekleme (sahip + grup üyesi) |
+| PUT | `/api/pages/{pageId}/remove-from-group` | Notu gruptan çıkarma (yalnızca sahibi) |
+| POST | `/api/pages/{pageId}/attachments` | Nota dosya yükleme (`multipart/form-data`, `file`) |
+| DELETE | `/api/pages/{pageId}/attachments/{attachmentId}` | Nottan dosya silme (DB + Supabase S3) |
 
-Register request ornegi:
+### Groups (`/api/groups`) — *Tümü JWT gerektirir*
 
-```json
-{
-  "name": "Ali",
-  "surName": "Yilmaz",
-  "eMail": "ali@example.com",
-  "password": "123456"
-}
-```
-
-Login request ornegi:
-
-```json
-{
-  "eMail": "ali@example.com",
-  "password": "123456"
-}
-```
-
-### Pages
-
-| Method | Endpoint | Aciklama |
+| Method | Endpoint | Açıklama |
 | --- | --- | --- |
-| POST | `/api/pages/save` | Yeni not olusturma |
-| GET | `/api/pages/my-list` | Giris yapan kullanicinin notlarini listeleme |
-| PUT | `/api/pages/{id}` | Not guncelleme |
-| DELETE | `/api/pages/{id}` | Not silme |
-| PUT | `/api/pages/{pageId}/add-to-group/{groupId}` | Notu gruba ekleme |
-| PUT | `/api/pages/{pageId}/remove-from-group` | Notu gruptan cikarma |
-| POST | `/api/pages/{pageId}/attachments` | Nota dosya yukleme |
-| DELETE | `/api/pages/{pageId}/attachments/{attachmentId}` | Notdan dosya silme |
+| POST | `/api/groups/create` | Yeni parola korumalı grup oluşturma |
+| GET | `/api/groups/my-groups` | Kullanıcının üyesi olduğu grupları listeleme |
+| GET | `/api/groups/{id}` | Grup detayını getirme (yalnızca grup üyesi) |
+| POST | `/api/groups/join` | Grup adı + parola ile katılma |
+| DELETE | `/api/groups/{id}` | Gruptan ayrılma |
+| GET | `/api/groups/{id}/pages` | Gruptaki tüm notları listeleme (salt-okunur) |
+| PUT | `/api/groups/{id}/pages/{pageId}` | Gruptaki kendi notunu güncelleme (grup üyesi + not sahibi) |
 
-Page request ornegi:
+### AI Chat (`/api/chat`) — *Tümü JWT gerektirir*
 
-```json
-{
-  "title": "Ders Notu",
-  "content": "Spring Boot calisma notlari"
-}
-```
-
-### Groups
-
-| Method | Endpoint | Aciklama |
+| Method | Endpoint | Açıklama |
 | --- | --- | --- |
-| POST | `/api/groups/create` | Yeni grup olusturma |
-| GET | `/api/groups/my-groups` | Giris yapan kullanicinin gruplarini listeleme |
-| GET | `/api/groups/{id}` | Grup detayini getirme |
-| POST | `/api/groups/join` | Sifre ile gruba katilma (groupName + password) |
-| DELETE | `/api/groups/{id}` | Gruptan ayrilma |
-| GET | `/api/groups/{id}/pages` | Gruptaki tum sayfalari listeleme |
-| PUT | `/api/groups/{id}/pages/{pageId}` | Gruptaki bir sayfayi guncelleme |
+| POST | `/api/chat` | Gemini AI ile not bağlamı / RAG destekli sohbet |
+| GET | `/api/chat/conversations` | Kullanıcının sohbet oturumlarını listeleme |
+| GET | `/api/chat/conversations/{id}` | Bir oturumun mesaj geçmişini getirme |
+| DELETE | `/api/chat/conversations/{id}` | Bir oturumu silme (`204 No Content`) |
 
-Group create request ornegi:
-
+Örnek istek:
 ```json
 {
-  "name": "Backend Ekibi",
-  "password": "group123"
+  "message": "Veritabanı ödevinin teslim tarihi neydi?",
+  "pageIds": [],
+  "conversationId": null
 }
 ```
 
-Join group request ornegi:
-
-```json
-{
-  "groupName": "Backend Ekibi",
-  "password": "group123"
-}
-```
-
-### AI Chat
-
-| Method | Endpoint | Aciklama |
-| --- | --- | --- |
-| POST | `/api/chat` | Google Gemini AI ile not baglaminda sohbet (coklu mesaj destekli) |
-| GET | `/api/chat/conversations` | Kullanicinin tum diyalog oturumlarini listeleme |
-| GET | `/api/chat/conversations/{id}` | Bir diyalog oturumunun mesaj gecmisini getirme |
-| DELETE | `/api/chat/conversations/{id}` | Bir diyalog oturumunu silme |
-
-Chat request ornegi:
-
-```json
-{
-  "message": "Bu notlar hakkinda ne dusunuyorsun?",
-  "pageIds": [1, 2, 3],
-  "conversationId": 42
-}
-```
-
-Basarili cevap:
-
-```json
-{
-  "conversationId": 42,
-  "response": "Notlarinizi inceledim... (AI tarafindan olusturulan yanit)"
-}
-```
-
-- `pageIds` alani istege baglidir. Bos liste gonderilirse AI genel sohbet yurutur.
-- `conversationId` alani istege baglidir. Gonderilmezse yeni bir diyalog oturumu olusturulur ve cevapta `conversationId` olarak donulur.
-- Kullanici kendi notlarina veya uyesi oldugu gruptaki notlara danisabilir.
-- Dosya URL'leri (resim, PDF vb.) multimodal olarak Gemini'ye gonderilir.
-- AI her zaman Turkce yanit verir.
-- Sohbet gecmisinde son 20 mesaj baglam olarak AI'a iletilir.
+- `pageIds` boş/null gönderildiğinde **RAG** otomatik olarak kullanıcının kendi ve grup notlarında anlamsal arama yapar.
+- `pageIds` dolu gönderildiğinde (varsayılan `combine-with-manual=false`) AI yalnızca seçilen notlara ve ekli dosyalarına odaklanır.
+- `conversationId` null gönderilirse yeni oturum oluşturulur ve üretilen ID yanıtta döner.
 
 ## Test
 
+Birim testlerini çalıştırmak için:
+
 ```bash
-.\mvnw.cmd test
+.\mvnw.cmd test "-Dtest=SecurityComponentsTest,ChatServiceTest,GeminiServiceImplTest,UserAndExceptionHandlingTest,RagModuleTest"
 ```
 
-## Proje Yapisi
+## Proje Yapısı
 
 ```text
 src/main/java/com/example/demo
-  AuthenticationElements/   JWT, login request/response ve filtreler
-  Bussiness/                Servis katmani (UserService, PageService, GroupService, IStorageService,
-                          SupabaseServiceImpl, IAiService, GeminiServiceImpl, ChatService)
-  Controllers/              REST controller siniflari (UserController, PageController, GroupController, ChatController)
-  DTOs/                     Request/response modelleri ve mapper siniflari
-  DataAccess/               Repository arayuzleri (UserRepository, PageRepository, GroupRepository,
-                          AttachmentRepository, ConversationRepository, ChatMessageRepository)
-  Entities/                 JPA entity siniflari (User, Page, Group, Attachment, Conversation, ChatMessage, Role)
-  ExceptionHandling/        Global exception handler
-  SecurityConfig.java       Spring Security filter chain yapilandirmasi
-  OpenApiConfig.java        Swagger/OpenAPI yapilandirmasi (Bearer JWT)
-  StorageConfig.java        Supabase S3 istemci yapilandirmasi
-  NotePApplication.java     Ana uygulama sinifi
+  AuthenticationElements/   JWTFilter, JWTUtil, LoginRequest/Response, SecurityContextUtil
+  Bussiness/                AppSecurity, UserService, PageService, GroupService, ChatService,
+                            IStorageService, SupabaseServiceImpl, IAiService, GeminiServiceImpl
+  Controllers/              UserController, PageController, GroupController, ChatController
+  DTOs/                     Request/Response DTO'ları, Mapper'lar, ChatContext, SelectedNoteContext, RetrievedChunk
+  DataAccess/               JPA Repository arayüzleri
+  Entities/                 User, Page, Group, Attachment, Conversation, ChatMessage, Role
+  ExceptionHandling/        GlobalExceptionHandler, ResourceNotFoundException
+  Rag/                      RagProperties, RagAsyncConfig, PgVectorSchemaInitializer, TextChunker,
+                            PageIndexEvent, DocumentChunkRepository, RagIndexingService, RagRetrievalService
+  SecurityConfig.java       Spring Security (@EnableWebSecurity, @EnableMethodSecurity, STATELESS)
+  OpenApiConfig.java        Swagger/OpenAPI Bearer JWT yapılandırması
+  StorageConfig.java        Supabase S3Client bean yapılandırması
+  NotePApplication.java     Ana uygulama sınıfı (@EnableJpaAuditing)
 ```
 
-## Notlar
+## İlgili Dokümanlar
 
-- `springdoc.enable-data-rest=false` ayari, Springdoc'un Spring Data REST repositorylerini otomatik dokumante etmesini kapatir.
-- Swagger endpointleri Spring Security icinde `permitAll()` olarak tanimlanmistir.
-- URL'lerde cift slash kullanilmamalidir. Ornegin `//v3/api-docs` Spring Security tarafindan reddedilebilir.
-- Dosya yuklemeleri Supabase S3 uyumlu storage uzerinde `pages/{pageId}/` klasorune kaydedilir.
-- Dosya boyutu siniri: max 10MB (tek dosya), max 15MB (toplam istek).
-- AI sohbet ozelligi icin `GOOGLE_GENAI_API_KEY` environment variable olarak tanimlanmalidir.
-- Gemini 2.5 Flash modeli kullanilmaktadir.
-- Coklu mesaj destegi icin `conversation` ve `chat_message` tablolari otomatik olusturulur.
-- Yeni sohbet baslatmak icin `conversationId` alani bos (null) gonderilmeli; mevcut sohbete devam etmek icin ise gecerli bir `conversationId` gonderilmelidir.
+- [`PROJECT_DOCUMENTATION.md`](./PROJECT_DOCUMENTATION.md) — Kapsamlı teknik mimari ve API referansı
+- [`AI_CHAT_MIMARISI.md`](./AI_CHAT_MIMARISI.md) — AI Chat ve RAG modülü detaylı mimari açıklaması
+- [`PROJE_ANALIZ_VE_YAPILACAKLAR.md`](./PROJE_ANALIZ_VE_YAPILACAKLAR.md) — Proje analiz raporu ve faz bazlı takip listesi
+- [`RAG_PLAN.md`](./RAG_PLAN.md) — RAG tasarım ve yol haritası notları

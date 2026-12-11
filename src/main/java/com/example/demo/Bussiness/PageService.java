@@ -18,6 +18,8 @@ import com.example.demo.Entities.User;
 import java.util.List;
 import java.util.stream.Collectors;
 import com.example.demo.ExceptionHandling.ResourceNotFoundException;
+import com.example.demo.Rag.PageIndexEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -39,6 +41,7 @@ public class PageService {
     private final PageRepository pageRepository;
     private final PageMapper pageMapper;
     private final SecurityContextUtil securityContextUtil;
+    private final ApplicationEventPublisher eventPublisher;
 
     public PageService(PageRepository pageRepository,
             SecurityContextUtil securityContextUtil,
@@ -46,7 +49,8 @@ public class PageService {
             GroupRepository groupRepository,
             IStorageService storageService,
             AttachmentMapper attachmentMapper,
-            AttachmentRepository attachmentRepository
+            AttachmentRepository attachmentRepository,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.securityContextUtil = securityContextUtil;
         this.pageRepository = pageRepository;
@@ -55,6 +59,7 @@ public class PageService {
         this.storageService = storageService;
         this.attachmentMapper = attachmentMapper;
         this.attachmentRepository = attachmentRepository;
+        this.eventPublisher = eventPublisher;
 
     }
     @Transactional
@@ -64,7 +69,8 @@ public class PageService {
         //Page page = pageMapper.toEntity(dto);
         Page page = new Page(dto.getTitle(), dto.getContent());
         page.setUser(u);
-        pageRepository.save(page);
+        Page saved = pageRepository.save(page);
+        eventPublisher.publishEvent(new PageIndexEvent(saved.getId(), PageIndexEvent.Action.UPSERT));
 
     }
 
@@ -91,6 +97,7 @@ public class PageService {
         }
 
         pageRepository.delete(page);
+        eventPublisher.publishEvent(new PageIndexEvent(pageId, PageIndexEvent.Action.DELETE));
 
     }
 
@@ -103,6 +110,7 @@ public class PageService {
         pageMapper.updateEntityWithResponse(originPage, dto);
 
         pageRepository.save(originPage);
+        eventPublisher.publishEvent(new PageIndexEvent(originPage.getId(), PageIndexEvent.Action.UPSERT));
 
     }
 
@@ -117,13 +125,24 @@ public class PageService {
     public void addToGroup(Long pageId, Long groupId) {
         Page page = pageRepository.findById(pageId).orElseThrow(() -> new RuntimeException("Page not exist."));
         Group group = groupRepository.findById(groupId).orElseThrow(() -> new RuntimeException("Group  not found."));
+
+        Group oldGroup = page.getGroup();
+        if (oldGroup != null && (oldGroup.getId() == null || !oldGroup.getId().equals(group.getId()))) {
+            if (org.hibernate.Hibernate.isInitialized(oldGroup.getPages()) && oldGroup.getPages() != null) {
+                oldGroup.getPages().removeIf(p -> p == page || (p.getId() != null && p.getId().equals(page.getId())));
+            }
+        }
+
         page.setGroup(group);
 
-        if (!group.getPages().contains(page)) {
+        boolean alreadyInTarget = group.getPages().stream()
+                .anyMatch(p -> p == page || (p.getId() != null && p.getId().equals(page.getId())));
+        if (!alreadyInTarget) {
             group.getPages().add(page);
         }
         pageRepository.save(page);
         groupRepository.save(group);
+        eventPublisher.publishEvent(new PageIndexEvent(page.getId(), PageIndexEvent.Action.GROUP_CHANGED));
 
     }
 
@@ -137,9 +156,12 @@ public class PageService {
             throw new RuntimeException("Page doesn't have a group");
         }
         page.setGroup(null);
-        group.getPages().remove(page);
+        if (org.hibernate.Hibernate.isInitialized(group.getPages()) && group.getPages() != null) {
+            group.getPages().removeIf(p -> p == page || (p.getId() != null && p.getId().equals(page.getId())));
+        }
         pageRepository.save(page);
         groupRepository.save(group);
+        eventPublisher.publishEvent(new PageIndexEvent(page.getId(), PageIndexEvent.Action.GROUP_CHANGED));
     }
 
     @PreAuthorize("@appSecurity.isPageOwner(#pageId,authentication.name)")

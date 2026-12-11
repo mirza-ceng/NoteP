@@ -68,22 +68,29 @@ package "Entities" {
 package "DataAccess" {
     interface UserRepository extends JpaRepository<User, Long> {
         + findByEMail(eMail: String): Optional<User>
+        + existsByEMail(eMail: String): boolean
         + existsByEMailAndName(email: String, name: String): boolean
         + updatePasswordByEmail(eMail: String, password: String): void  [@Modifying @Query]
     }
 
     interface PageRepository extends JpaRepository<Page, Long> {
+        + findByIdAndUserIdAndGroupId(id: Long, userId: Long, groupId: Long): Optional<Page>
+        + findByIdAndGroupId(id: Long, groupId: Long): Optional<Page>
         + findByIdAndUserId(id: Long, userId: Long): Optional<Page>
         + findByUserId(userId: Long): List<Page>
         + findByGroupId(groupId: Long): List<Page>
+        + existsByIdAndUserEMail(id: Long, eMail: String): boolean
         + findByUserIdAndGroupId(userId: Long, groupId: Long): List<Page>
         + findByIdAndUserOrGroupMember(pageId: Long, userId: Long): Optional<Page>  [@Query LEFT JOIN group.members]
+        + findAllAuthorizedWithAttachments(pageIds: Collection<Long>, userId: Long): List<Page>  [@Query JOIN FETCH attachments]
+        + findByIdWithOwnerAndGroup(pageId: Long): Optional<Page>  [@Query JOIN FETCH user, group]
     }
 
     interface GroupRepository extends JpaRepository<Group, Long> {
         + findByName(name: String): Optional<Group>
         + findByMembersId(userId: Long): List<Group>
         + existsByIdAndMembersId(groupId: Long, userId: Long): boolean
+        + existsByIdAndMembersEMail(id: Long, eMail: String): boolean
     }
 
     interface AttachmentRepository extends JpaRepository<Attachment, Long> {
@@ -93,6 +100,7 @@ package "DataAccess" {
     interface ConversationRepository extends JpaRepository<Conversation, Long> {
         + findByUserIdOrderByCreatedDateDesc(userId: Long): List<Conversation>
         + findByIdAndUserId(id: Long, userId: Long): Optional<Conversation>
+        + existsByIdAndUserId(id: Long, userId: Long): boolean
     }
 
     interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> {
@@ -102,11 +110,19 @@ package "DataAccess" {
 }
 
 package "Bussiness" {
+    class AppSecurity <<@Component("appSecurity")>> {
+        - pageRepository: PageRepository
+        - groupRepository: GroupRepository
+        + isPageOwner(pageId: Long, userEMail: String): boolean
+        + isGroupMember(groupId: Long, userEMail: String): boolean
+    }
+
     class UserService {
         - userRepository: UserRepository
         - mapper: UserMapper
         - passwordEncoder: BCryptPasswordEncoder
         - jwtUtil: JWTUtil
+        - securityContextUtil: SecurityContextUtil
         + register(userRequest: UserRequest)
         + logIn(loginRequest: LoginRequest): LoginResponse
         + getById(id: Long): UserResponse
@@ -114,36 +130,39 @@ package "Bussiness" {
         + update(userUpdateRequest: UserUpdateRequest)
         + getProfile(): UserResponse
         + loadUserByUsername(username: String): UserDetails
-        - getAuthanticatedUser(): User
     }
 
     class PageService {
+        - storageService: IStorageService
+        - attachmentMapper: AttachmentMapper
+        - attachmentRepository: AttachmentRepository
         - groupRepository: GroupRepository
         - pageRepository: PageRepository
-        - userRepository: UserRepository
-        - userMapper: UserMapper
         - pageMapper: PageMapper
+        - securityContextUtil: SecurityContextUtil
+        - eventPublisher: ApplicationEventPublisher
         + savePage(pageRequest: PageRequest)
         + getMyPages(): List<PageResponse>
-        + updatePage(id: Long, pageRequest: PageRequest)
-        + deleteById(id: Long)
+        + updatePage(pageId: Long, pageRequest: PageRequest)
+        + deleteById(pageId: Long)
         + addToGroup(pageId: Long, groupId: Long)
         + removeFromGroup(pageId: Long)
-        + addAttachment(pageId: Long, file: MultipartFile): AttachmentResponse
-        + deleteAttachment(pageId: Long, attachmentId: Long)
+        + uploadAttachmentToResponse(pageId: Long, file: MultipartFile): AttachmentResponse
+        + deleteAttachmentFromPage(pageId: Long, attachmentId: Long)
     }
 
     class GroupService {
-        - groupRepository: GroupRepository
+        - passwordEncoder: BCryptPasswordEncoder
         - pageRepository: PageRepository
-        - userRepository: UserRepository
+        - groupRepository: GroupRepository
         - userMapper: UserMapper
         - pageMapper: PageMapper
         - groupMapper: GroupMapper
-        - passwordEncoder: BCryptPasswordEncoder
+        - securityContextUtil: SecurityContextUtil
+        - eventPublisher: ApplicationEventPublisher
         + createGroup(groupRequest: GroupRequest)
         + getMyGroups(): List<GroupResponse>
-        + getGroupById(id: Long): GroupResponse
+        + getGroupById(groupId: Long): GroupResponse
         + getPages(groupId: Long): List<PageResponse>
         + joinGroup(joinRequest: JoinRequest)
         + leaveFromGroup(groupId: Long)
@@ -151,37 +170,37 @@ package "Bussiness" {
     }
 
     interface IStorageService {
-        + uploadFile(bucketName: String, key: String, file: InputStream, contentType: String): String
-        + deleteFile(bucketName: String, key: String)
+        + uploadFile(file: MultipartFile, folderName: String): String
+        + deleteFile(fileUrl: String)
     }
 
     class SupabaseServiceImpl implements IStorageService {
         - s3Client: S3Client
-        + uploadFile(bucketName: String, key: String, file: InputStream, contentType: String): String
-        + deleteFile(bucketName: String, key: String)
+        + uploadFile(file: MultipartFile, folderName: String): String
+        + deleteFile(fileUrl: String)
     }
 
     interface IAiService {
+        + generateResponse(chatContext: ChatContext): String
         + generateResponse(userMessage: String, contexts: List<Map<String, Object>>, history: List<ChatMessage>): String
     }
 
     class GeminiServiceImpl implements IAiService {
         - chatModel: ChatModel
-        + generateResponse(userMessage: String, contexts: List<Map<String, Object>>, history: List<ChatMessage>): String
+        + generateResponse(chatContext: ChatContext): String
     }
 
     class ChatService {
         - pageRepository: PageRepository
-        - userRepository: UserRepository
-        - groupRepository: GroupRepository
         - aiService: IAiService
         - conversationRepository: ConversationRepository
         - chatMessageRepository: ChatMessageRepository
+        - securityContextUtil: SecurityContextUtil
+        - ragRetrievalService: RagRetrievalService
         + handleChatWithContext(userMessage: String, pageIds: List<Long>, conversationId: Long): ChatResponse
         + getUserConversations(): List<ConversationSummaryResponse>
         + getConversationMessages(conversationId: Long): List<ChatMessageResponse>
         + deleteConversation(conversationId: Long)
-        - getAuthanticatedUser(): User
     }
 }
 
@@ -303,6 +322,28 @@ package "DTOs" {
         + title: String
         + createdDate: LocalDateTime
     }
+
+    record ChatContext {
+        + userMessage: String
+        + selectedNotes: List<SelectedNoteContext>
+        + retrievedChunks: List<RetrievedChunk>
+        + history: List<ChatMessage>
+    }
+
+    record SelectedNoteContext {
+        + pageId: Long
+        + title: String
+        + content: String
+        + attachments: List<AttachmentItem>
+    }
+
+    record RetrievedChunk {
+        + pageId: Long
+        + pageTitle: String
+        + chunkIndex: int
+        + content: String
+        + similarity: double
+    }
 }
 
 package "Controllers" {
@@ -347,14 +388,26 @@ package "Controllers" {
 }
 
 package "ExceptionHandling" {
+    class ResourceNotFoundException extends RuntimeException
+
     class GlobalExceptionHandler {
-        + handleRuntimeException(ex: RuntimeException): ResponseEntity<Map<String, Object>>
+        + handleAuthenticationException(ex: AuthenticationException): ResponseEntity<Map<String, Object>>
+        + handleForbiddenException(ex: RuntimeException): ResponseEntity<Map<String, Object>>
+        + handleResourceNotFoundException(ex: ResourceNotFoundException): ResponseEntity<Map<String, Object>>
+        + handleValidationException(ex: MethodArgumentNotValidException): ResponseEntity<Map<String, Object>>
         + handleIllegalArgumentException(ex: IllegalArgumentException): ResponseEntity<Map<String, Object>>
+        + handleRuntimeException(ex: RuntimeException): ResponseEntity<Map<String, Object>>
         + handleGeneralException(ex: Exception): ResponseEntity<Map<String, Object>>
     }
 }
 
 package "AuthenticationElements" {
+    class SecurityContextUtil {
+        - userRepository: UserRepository
+        + getAuthenticatedUser(): User
+        + getAuthenticatedUserEMail(): String
+    }
+
     class JWTUtil {
         - secretKey: SecretKey
         + generateToken(eMail: String): String
@@ -402,6 +455,55 @@ package "Application" {
     }
 }
 
+package "Rag" {
+    class RagProperties {
+        - enabled: boolean
+        - embeddingDimension: int
+        - chunkSize: int
+        - chunkOverlap: int
+        - topK: int
+        - similarityThreshold: double
+        - backfillOnStartup: boolean
+        - combineWithManual: boolean
+    }
+
+    class RagAsyncConfig {
+        + ragTaskExecutor(): Executor
+    }
+
+    class PgVectorSchemaInitializer {
+        + initializeSchemaIfPostgres()
+        + isVectorStoreReady(): boolean
+    }
+
+    class TextChunker {
+        + chunkNote(title: String, content: String): List<String>
+    }
+
+    record PageIndexEvent {
+        + pageId: Long
+        + action: Action
+    }
+
+    class DocumentChunkRepository {
+        + replaceChunksForPage(pageId: Long, userId: Long, groupId: Long, chunkContents: List<String>, embeddings: List<float[]>)
+        + updateGroupForPage(pageId: Long, groupId: Long): int
+        + deleteByPageId(pageId: Long)
+        + findUnindexedPageIds(limit: int): List<Long>
+        + searchSimilarAuthorizedChunks(userId: Long, queryEmbedding: float[], excludedPageIds: Set<Long>, topK: int, similarityThreshold: double): List<RetrievedChunk>
+    }
+
+    class RagIndexingService {
+        + handlePageIndexEvent(event: PageIndexEvent)
+        + onReadyForBackfill(event: RagReadyForBackfillEvent)
+        + indexPage(pageId: Long): boolean
+    }
+
+    class RagRetrievalService {
+        + retrieveRelevantChunks(userId: Long, userMessage: String, excludedPageIds: Set<Long>): List<RetrievedChunk>
+    }
+}
+
 package "External Framework Types" {
     interface UserDetailsService
     class OncePerRequestFilter
@@ -412,36 +514,55 @@ UserService --> UserRepository
 UserService --> UserMapper
 UserService --> JWTUtil
 UserService --> BCryptPasswordEncoder
+UserService --> SecurityContextUtil
 UserService ..|> UserDetailsService
 
 PageController --> PageService
 PageService --> GroupRepository
 PageService --> PageRepository
-PageService --> UserRepository
-PageService --> UserMapper
+PageService --> AttachmentRepository
+PageService --> AttachmentMapper
 PageService --> PageMapper
 PageService --> IStorageService
+PageService --> SecurityContextUtil
+PageService ..> PageIndexEvent : publishes
 
 GroupController --> GroupService
 GroupService --> GroupRepository
 GroupService --> PageRepository
-GroupService --> UserRepository
 GroupService --> UserMapper
 GroupService --> PageMapper
 GroupService --> GroupMapper
 GroupService --> BCryptPasswordEncoder
+GroupService --> SecurityContextUtil
+GroupService ..> PageIndexEvent : publishes
+
+AppSecurity --> PageRepository
+AppSecurity --> GroupRepository
+SecurityContextUtil --> UserRepository
 
 ChatController --> ChatService
 ChatService --> PageRepository
-ChatService --> UserRepository
-ChatService --> GroupRepository
 ChatService --> ConversationRepository
 ChatService --> ChatMessageRepository
+ChatService --> SecurityContextUtil
+ChatService --> RagRetrievalService
 ChatService --> IAiService
+ChatService ..> ChatContext : builds
 IAiService <|.. GeminiServiceImpl
 GeminiServiceImpl --> ChatModel
+GeminiServiceImpl --> ChatContext
 GeminiServiceImpl --> ChatMessage
 GeminiServiceImpl --> Role
+
+RagIndexingService --> PgVectorSchemaInitializer
+RagIndexingService --> TextChunker
+RagIndexingService --> PageRepository
+RagIndexingService --> DocumentChunkRepository
+RagIndexingService --> PageIndexEvent : listens
+RagRetrievalService --> PgVectorSchemaInitializer
+RagRetrievalService --> RagProperties
+RagRetrievalService --> DocumentChunkRepository
 
 SupabaseServiceImpl ..|> IStorageService
 
@@ -838,7 +959,15 @@ Validation notlari:
     message zorunlu
 
 Hata cevap formati:
-  RuntimeException / IllegalArgumentException / SecurityException:
+  AuthenticationException:
+    HTTP 401
+  AccessDeniedException (@PreAuthorize) / SecurityException:
+    HTTP 403
+  ResourceNotFoundException:
+    HTTP 404
+  MethodArgumentNotValidException (@Valid):
+    HTTP 400 (+ validationErrors map)
+  RuntimeException / IllegalArgumentException:
     HTTP 400
     {
       "error": "hata mesaji",
@@ -860,14 +989,14 @@ endlegend
 
 TO DO LİST:
 
-id parametreli endpointleri gözden geçir: join endpointi düzeltildi, /join/{id} yerine /join oldu
+id parametreli endpointleri gözden geçir: join endpointi düzeltildi, /join/{id} yerine /join oldu ✅
 repository işlemlerinde aynı isimli değişkenler birden fazla bulunmasın(name,email) ✅
-attachment eklendi
+attachment eklendi ✅
 !!! GUVENLIK SORUNU!!!
- Eger istegi atan kullanıcı grup uyesi ise  gruba bakılmaksızın istedigi herhangi bir page in ıd sini tahmin ederek degiştirebiliyor
+ Eger istegi atan kullanıcı grup uyesi ise gruba bakılmaksızın istedigi herhangi bir page in ıd sini tahmin ederek degiştirebiliyor ✅ (@PreAuthorize + findByIdAndGroupId ile cozuldu)
 
-pageDto ları güncelle (attachment a göre)
-env variable düzenlemelerini tamamla --application properties düzenle
+pageDto ları güncelle (attachment a göre) ✅
+env variable düzenlemelerini tamamla --application properties düzenle ✅ (application-local.properties + dev/prod profilleri)
 
 admin paneli eklenebilir sonra
 İleride bu yapının çok daha performanslı çalışması için uygulayabileceğimiz iki harika Clean Code stratejisi var:

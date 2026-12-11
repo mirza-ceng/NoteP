@@ -1,57 +1,49 @@
-# NoteP AI Chat Mimarisi
+# NoteP AI Chat & RAG Mimarisi
 
-Bu doküman, NoteP uygulamasındaki yapay zeka (AI) sohbet sisteminin mimarisini, veri akışını ve bileşenlerini detaylı bir şekilde açıklar.
+Bu doküman, NoteP uygulamasındaki yapay zeka (AI) sohbet sisteminin ve **PostgreSQL `pgvector` tabanlı RAG (Retrieval-Augmented Generation)** katmanının güncel mimarisini, veri akışını ve bileşenlerini açıklar.
+
+> **Son Güncelleme (Faz 3 & Faz 4):** `ChatContext` taşıyıcısı, `JOIN FETCH` ile N+1 çözümü, doğrudan `SystemMessage` + bağlam karakter bütçesi (`20k`/`60k`), gerçek MIME/metin eki işleme ve asenkron `pgvector` RAG indeksleme/arama modülü (`com.example.demo.Rag`) eklendi.
 
 ---
 
 ## 1. GENEL BAKIŞ
 
-NoteP, kullanıcıların notlarını yönetebildiği bir Spring Boot uygulamasıdır. AI chat özelliği, kullanıcının **kendi notlarını bağlam (context) olarak kullanarak** Google Gemini 2.5 Flash modeliyle sohbet etmesini sağlar. Kullanıcı, sohbete hangi notların dahil edileceğini seçebilir; sistem bu notların içeriğini ve ekli dosyalarını AI modeline bağlam olarak iletir.
+NoteP AI sohbet sistemi iki tamamlayıcı bağlam modunu tek bir `POST /api/chat` uç noktasında birleştirir:
+
+1. **Manuel Not Bağlamı (`pageIds` dolu):** Kullanıcı belirli notları seçtiğinde sistem bu notları ve ekli dosyalarını (`JOIN FETCH` ile tek sorguda) çeker. Varsayılan olarak `notep.rag.combine-with-manual=false` olduğu için AI yalnızca seçilen notlara ve multimodal eklerine odaklanır (ekstra RAG tokenı harcanmaz).
+2. **Otomatik RAG Bağlamı (`pageIds` boş veya `combine-with-manual=true`):** `RagRetrievalService`, kullanıcının sorusunu `text-embedding-004` ile vektöre çevirip `document_chunk` tablosunda **yalnızca kullanıcının kendi notları ve üyesi olduğu grupların notları** arasında kosinüs benzerliğiyle top-K arama yapar.
 
 ### Temel Özellikler
 
-- **Çoklu Mesaj (Multi-Turn) Sohbet:** Kullanıcı `conversationId` ile mevcut bir sohbete devam edebilir; AI önceki mesajları hatırlar. Yeni sohbet başlatmak için `conversationId` boş bırakılır.
-- **Bağlam Tabanlı Sohbet:** Kullanıcı, sohbete dahil etmek istediği notları `pageIds` listesiyle belirtir.
-- **Mesaj Geçmişi Yönetimi:** Her sohbet oturumunda son 20 mesaj AI'a bağlam olarak iletilir (token yönetimi).
-- **Çoklu Ortam (Multimodal) Desteği:** Notlara eklenmiş dosyalar (görsel, PDF, metin vb.) AI modeline medya olarak iletilir.
-- **Güvenlik Kontrolü:** Kullanıcı yalnızca kendisinin sahibi olduğu veya üyesi olduğu gruba ait notları bağlam olarak kullanabilir. Ayrıca yalnızca kendi diyalog oturumlarına erişebilir.
-- **Türkçe Asistan:** Sistem prompt'u, AI'ı Türkçe yanıt veren bir NoteP asistanı olarak yapılandırır.
+- **Çoklu Mesaj (Multi-Turn) Sohbet:** `conversationId` ile mevcut sohbete devam edilir; son 20 mesaj geçmiş olarak iletilir. Yeni sohbette üretilen `conversation.getId()` yanıtta döner.
+- **Asenkron RAG İndeksleme (`RagIndexingService`):** `PageService` / `GroupService` üzerindeki not oluşturma, güncelleme, silme ve grup değişimi olayları `@TransactionalEventListener(AFTER_COMMIT)` + `@Async("ragTaskExecutor")` ile arka planda işlenir.
+- **Çoklu Ortam (Multimodal) & Düz Metin Ekleri:** Desteklenen görseller (`png`, `jpeg`, `webp`, `gif`) ve `pdf` dosyaları `Media` olarak, `.txt`/`.md`/`.csv`/`.json` dosyaları doğrudan metin olarak bağlama eklenir; okunamayan ikili dosyalar (`.docx`, `.xlsx`, `.zip`) dürüstçe etiketlenir.
+- **Bağlam Bütçesi & Şablon Güvenliği:** `SystemPromptTemplate` yerine doğrudan `SystemMessage` kullanılır (`{...}` içeren kod notları çökmez); tekil not `20.000`, toplam bağlam `60.000` karakterle sınırlandırılır.
+- **Tenant Güvenliği & Fallback:** Hem manuel not erişimi (`findAllAuthorizedWithAttachments`) hem RAG araması (`DocumentChunkRepository`) `user_id` + `group_members` kontrolü yapar; yetkisiz erişimde `403 Forbidden` döner. DB henüz PostgreSQL/`pgvector` değilse uygulama çökmeden uyarı loglar ve manuel modla çalışır.
 
 ---
 
 ## 2. MİMARİ KATMANLAR
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                        ChatController (REST)                        │
-│        POST /api/chat  (JWT korumalı, multi-turn destekli)           │
-│        GET  /api/chat/conversations                                  │
-│        GET  /api/chat/conversations/{id}                             │
-│        DELETE /api/chat/conversations/{id}                           │
-├─────────────────────────────────────────────────────────────────────┤
-│                         ChatService (Orkestrasyon)                   │
-│              • Kimlik doğrulama (SecurityContext)                    │
-│              • Conversation doğrulama / oluşturma (multi-turn)       │
-│              • Not erişim kontrolü (sahiplik / grup üyeliği)         │
-│              • Mesaj geçmişi yükleme (son 20)                        │
-│              • Kullanıcı/AI mesajlarını kaydetme                     │
-├─────────────────────────────────────────────────────────────────────┤
-│                    IAiService (Arayüz / Soyutlama)                   │
-│                              ▲                                       │
-│                              │ implements                            │
-│                    GeminiServiceImpl (Google Gemini)                 │
-│              • System prompt oluşturma                               │
-│              • Medya (dosya) yükleme ve MIME tespiti                 │
-│              • Geçmiş mesajları Spring AI mesajlarına çevirme        │
-│              • Spring AI ChatModel çağrısı                           │
-├─────────────────────────────────────────────────────────────────────┤
-│      PageRepository / ConversationRepository / ChatMessageRepository │
-│        findByIdAndUserOrGroupMember() → JPQL sorgusu                 │
-│        findByIdAndUserId() → diyalog sahiplik kontrolü               │
-│        findByConversationIdOrderByCreatedDateAsc() → mesaj geçmişi   │
-├─────────────────────────────────────────────────────────────────────┤
-│                    Google Gemini 2.5 Flash (Dış Servis)              │
-└─────────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│                         ChatController (REST)                           │
+│   POST /api/chat  |  GET /api/chat/conversations[/{id}]  |  DELETE      │
+├─────────────────────────────────────────────────────────────────────────┤
+│                         ChatService (Orkestrasyon)                      │
+│   • SecurityContextUtil ile kimlik doğrulama                            │
+│   • Conversation doğrulama / oluşturma (multi-turn)                     │
+│   • PageRepository.findAllAuthorizedWithAttachments() (tek JOIN FETCH)  │
+│   • RagRetrievalService.retrieveRelevantChunks() (tenant filtreli RAG)  │
+│   • ChatContext(userMessage, selectedNotes, retrievedChunks, history)   │
+├───────────────────────────────────────┬─────────────────────────────────┤
+│      IAiService → GeminiServiceImpl   │      Rag/ (pgvector Modülü)     │
+│  • Doğrudan SystemMessage + bütçe     │  • PgVectorSchemaInitializer    │
+│  • Seçili notlar + RAG parçaları      │  • TextChunker (overlap'li)     │
+│  • Gerçek MIME + Media / metin eki    │  • RagIndexingService (@Async)  │
+│  • Google Gemini 2.5 Flash ChatModel  │  • DocumentChunkRepository      │
+│                                       │  • EmbeddingModel (768 dim)     │
+└───────────────────────────────────────┴─────────────────────────────────┘
 ```
 
 ---

@@ -1,32 +1,34 @@
-/*
- * Click nbfs://nbhost/SystemFileSystem/Templates/Licenses/license-default.txt to change this license
- * Click nbfs://nbhost/SystemFileSystem/Templates/Classes/Class.java to edit this template
- */
 package com.example.demo.Bussiness;
 
 import com.example.demo.AuthenticationElements.SecurityContextUtil;
+import com.example.demo.DTOs.ChatContext;
 import com.example.demo.DTOs.ChatMessageResponse;
 import com.example.demo.DTOs.ChatResponse;
 import com.example.demo.DTOs.ConversationSummaryResponse;
+import com.example.demo.DTOs.RetrievedChunk;
+import com.example.demo.DTOs.SelectedNoteContext;
 import com.example.demo.DataAccess.ChatMessageRepository;
 import com.example.demo.DataAccess.ConversationRepository;
 import com.example.demo.DataAccess.PageRepository;
-import com.example.demo.Entities.User;
-import com.example.demo.Entities.Page;
 import com.example.demo.Entities.Attachment;
 import com.example.demo.Entities.ChatMessage;
 import com.example.demo.Entities.Conversation;
+import com.example.demo.Entities.Page;
 import com.example.demo.Entities.Role;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import com.example.demo.Entities.User;
+import com.example.demo.Rag.RagRetrievalService;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
- *
- * @author 2005m
+ * Orchestrates multi-turn AI chat conversations combining manually selected notes
+ * and tenant-filtered RAG chunks retrieved via pgvector.
  */
 @Service
 public class ChatService {
@@ -36,23 +38,24 @@ public class ChatService {
     private final ConversationRepository conversationRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final SecurityContextUtil securityContextUtil;
+    private final RagRetrievalService ragRetrievalService;
 
     public ChatService(PageRepository pageRepository,
             IAiService aiService,
             ConversationRepository conversationRepository,
             ChatMessageRepository chatMessageRepository,
-            SecurityContextUtil securityContextUtil) {
+            SecurityContextUtil securityContextUtil,
+            RagRetrievalService ragRetrievalService) {
         this.pageRepository = pageRepository;
         this.aiService = aiService;
         this.conversationRepository = conversationRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.securityContextUtil = securityContextUtil;
-
+        this.ragRetrievalService = ragRetrievalService;
     }
 
     @Transactional
     public ChatResponse handleChatWithContext(String userMessage, List<Long> pageIds, Long conversationId) {
-        //Oturumu doğrula veya oluştur
         User u = securityContextUtil.getAuthenticatedUser();
         Conversation conversation;
         if (conversationId != null) {
@@ -61,99 +64,100 @@ public class ChatService {
         } else {
             String title = userMessage.length() > 30 ? userMessage.substring(0, 30) + "..." : userMessage;
             conversation = new Conversation(u, title);
-
             conversation = conversationRepository.save(conversation);
         }
-        List<Page> authorizedPages = new ArrayList<>();
-        List<Map<String, Object>> contexts = new ArrayList<>();
-        if (pageIds != null && !pageIds.isEmpty()) {
-            java.util.LinkedHashSet<Long> uniquePageIds = new java.util.LinkedHashSet<>();
+
+        LinkedHashSet<Long> uniquePageIds = new LinkedHashSet<>();
+        if (pageIds != null) {
             for (Long id : pageIds) {
                 if (id != null) {
                     uniquePageIds.add(id);
                 }
             }
+        }
 
-            if (!uniquePageIds.isEmpty()) {
-                List<Page> fetchedPages = pageRepository.findAllAuthorizedWithAttachments(uniquePageIds, u.getId());
-                Map<Long, Page> pageById = new HashMap<>();
-                for (Page fetched : fetchedPages) {
-                    pageById.put(fetched.getId(), fetched);
-                }
+        List<Page> authorizedPages = new ArrayList<>();
+        List<SelectedNoteContext> selectedNotes = new ArrayList<>();
 
-                for (Long pageId : uniquePageIds) {
-                    Page page = pageById.get(pageId);
-                    if (page == null) {
-                        throw new SecurityException("Not bulunamadı veya yetkisiz erişim! Id: " + pageId);
-                    }
-                    authorizedPages.add(page);
-
-                    Map<String, Object> context = new HashMap<>();
-                    context.put("title", page.getTitle());
-                    context.put("content", page.getContent());
-
-                    List<String> fileUrls = new ArrayList<>();
-                    List<Map<String, String>> attachmentMetas = new ArrayList<>();
-                    if (page.getAttachments() != null) {
-                        for (Attachment attachment : page.getAttachments()) {
-                            fileUrls.add(attachment.getFileUrl());
-                            Map<String, String> meta = new HashMap<>();
-                            meta.put("fileName", attachment.getFileName());
-                            meta.put("fileUrl", attachment.getFileUrl());
-                            meta.put("fileType", attachment.getFileType());
-                            attachmentMetas.add(meta);
-                        }
-                    }
-                    context.put("fileUrls", fileUrls);
-                    context.put("attachments", attachmentMetas);
-                    contexts.add(context);
-                }
+        if (!uniquePageIds.isEmpty()) {
+            List<Page> fetchedPages = pageRepository.findAllAuthorizedWithAttachments(uniquePageIds, u.getId());
+            Map<Long, Page> pageById = new HashMap<>();
+            for (Page fetched : fetchedPages) {
+                pageById.put(fetched.getId(), fetched);
             }
 
+            for (Long pageId : uniquePageIds) {
+                Page page = pageById.get(pageId);
+                if (page == null) {
+                    throw new SecurityException("Not bulunamadı veya yetkisiz erişim! Id: " + pageId);
+                }
+                authorizedPages.add(page);
+
+                List<SelectedNoteContext.AttachmentItem> attachmentItems = new ArrayList<>();
+                if (page.getAttachments() != null) {
+                    for (Attachment attachment : page.getAttachments()) {
+                        attachmentItems.add(new SelectedNoteContext.AttachmentItem(
+                                attachment.getFileName(),
+                                attachment.getFileUrl(),
+                                attachment.getFileType()
+                        ));
+                    }
+                }
+                selectedNotes.add(new SelectedNoteContext(
+                        page.getId(),
+                        page.getTitle(),
+                        page.getContent(),
+                        attachmentItems
+                ));
+            }
         }
         conversation.setPages(authorizedPages);
 
-        //son 20 mesajı çek
-        List<ChatMessage> history = chatMessageRepository.findByConversationIdOrderByCreatedDateAsc(conversation.getId(), org.springframework.data.domain.PageRequest.of(0, 20));
+        // Complementary tenant-filtered RAG retrieval (excludes already-selected pageIds)
+        List<RetrievedChunk> retrievedChunks = ragRetrievalService.retrieveRelevantChunks(
+                u.getId(),
+                userMessage,
+                uniquePageIds
+        );
 
-        String aiResponse = aiService.generateResponse(userMessage, contexts, history);
+        List<ChatMessage> history = chatMessageRepository.findByConversationIdOrderByCreatedDateAsc(
+                conversation.getId(), PageRequest.of(0, 20));
+
+        ChatContext chatContext = new ChatContext(userMessage, selectedNotes, retrievedChunks, history);
+        String aiResponse = aiService.generateResponse(chatContext);
+
         chatMessageRepository.save(new ChatMessage(Role.USER, userMessage, conversation));
         chatMessageRepository.save(new ChatMessage(Role.ASSISTANT, aiResponse, conversation));
         return new ChatResponse(conversation.getId(), aiResponse);
-
     }
 
     @Transactional(readOnly = true)
     public List<ConversationSummaryResponse> getUserConversations() {
         User u = securityContextUtil.getAuthenticatedUser();
         return conversationRepository.findByUserIdOrderByCreatedDateDesc(u.getId())
-                .stream().map(
-                        c -> new ConversationSummaryResponse(c.getId(), c.getTitle(), c.getCreatedDate())
-                ).toList();
-
+                .stream()
+                .map(c -> new ConversationSummaryResponse(c.getId(), c.getTitle(), c.getCreatedDate()))
+                .toList();
     }
 
     @Transactional(readOnly = true)
     public List<ChatMessageResponse> getConversationMessages(Long conversationId) {
         User u = securityContextUtil.getAuthenticatedUser();
-
         if (!conversationRepository.existsByIdAndUserId(conversationId, u.getId())) {
             throw new SecurityException("Oturum bulunamadı veya yetkisiz erişim!");
         }
 
         return chatMessageRepository.findByConversationIdOrderByCreatedDateAsc(conversationId)
-                .stream().map(
-                        m -> new ChatMessageResponse(m.getId(), m.getRole(), m.getContent(), m.getCreatedDate())
-                ).toList();
+                .stream()
+                .map(m -> new ChatMessageResponse(m.getId(), m.getRole(), m.getContent(), m.getCreatedDate()))
+                .toList();
     }
 
     @Transactional
     public void deleteConversation(Long conversationId) {
         User u = securityContextUtil.getAuthenticatedUser();
-
         Conversation conversation = conversationRepository.findByIdAndUserId(conversationId, u.getId())
                 .orElseThrow(() -> new SecurityException("Oturum bulunamadı veya yetkisiz erişim!"));
         conversationRepository.delete(conversation);
-
     }
 }

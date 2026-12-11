@@ -67,6 +67,7 @@ server.port=${PORT:8081}
 | `conversation`   | Conversation | AI chat sessions (multi-turn) |
 | `chat_message`   | ChatMessage | Individual chat messages (USER/ASSISTANT roles) |
 | `conversation_pages` | (join) | Many-to-many: Conversation ↔ Page |
+| `document_chunk` | *(JDBC / pgvector)* | Chunked note text + `vector(768)` embeddings with `user_id`/`group_id` tenant columns and HNSW index (PostgreSQL) |
 
 
 ### Column Mappings (Entity → Database)
@@ -165,8 +166,13 @@ public class Group {
         inverseJoinColumns = @JoinColumn(name = "user_id"))
     List<User> members = new ArrayList<>();
 
-    @OneToMany(mappedBy = "group", cascade = CascadeType.ALL)
+    @OneToMany(mappedBy = "group", cascade = {CascadeType.PERSIST, CascadeType.MERGE})
     List<Page> pages = new ArrayList<>();
+
+    @PreRemove
+    private void detachPagesBeforeRemove() {
+        // Detaches pages (group = null) so deleting a group never deletes users' notes
+    }
 }
 ```
 
@@ -310,6 +316,9 @@ src/main/java/com/example/demo/
 │   ├── AttachmentResponse.java ← Attachment output (id, fileName, fileUrl, fileType, fileSize, createdTime)
 │   ├── ChatRequest.java       ← AI chat payload (message + pageIds + conversationId)
 │   ├── ChatResponse.java      ← AI chat response (conversationId + response)
+│   ├── ChatContext.java       ← Unified AI input carrier (userMessage + selectedNotes + retrievedChunks + history)
+│   ├── SelectedNoteContext.java ← Typed selected note + attachment metadata
+│   ├── RetrievedChunk.java    ← pgvector RAG retrieval hit (pageId, pageTitle, chunkIndex, content, similarity)
 │   ├── ChatMessageResponse.java ← Chat message output (id, role, content, createdDate)
 │   ├── ConversationSummaryResponse.java ← Conversation list item (id, title, createdDate)
 │   ├── UserMapper.java        ← User ↔ UserResponse/UserRequest
@@ -321,7 +330,8 @@ src/main/java/com/example/demo/
 │   ├── UserRepository.java    ← findByEMail, existsByEMail, existsByEMailAndName, updatePasswordByEmail (@Modifying @Query)
 │   ├── PageRepository.java    ← findByIdAndUserId, findByIdAndGroupId, findByIdAndUserIdAndGroupId,
 │   │                            findByUserId, findByGroupId, findByUserIdAndGroupId, existsByIdAndUserEMail,
-│   │                            findByIdAndUserOrGroupMember (@Query with LEFT JOIN for group member access)
+│   │                            findByIdAndUserOrGroupMember, findAllAuthorizedWithAttachments (JOIN FETCH),
+│   │                            findByIdWithOwnerAndGroup (JOIN FETCH for async RAG indexing)
 │   ├── GroupRepository.java   ← findByName, findByMembersId, existsByIdAndMembersId, existsByIdAndMembersEMail
 │   ├── AttachmentRepository.java ← findByPageId
 │   ├── ConversationRepository.java ← findByUserIdOrderByCreatedDateDesc, findByIdAndUserId, existsByIdAndUserId
@@ -337,7 +347,18 @@ src/main/java/com/example/demo/
 │   └── Role.java              → enum: USER, ASSISTANT
 │
 ├── ExceptionHandling/
-│   └── GlobalExceptionHandler.java  ← @ControllerAdvice exception handler (400/401/403/404/500 + validationErrors)
+│   ├── GlobalExceptionHandler.java  ← @ControllerAdvice exception handler (400/401/403/404/500 + validationErrors)
+│   └── ResourceNotFoundException.java ← Custom 404 exception (replaced spring-boot-starter-data-rest)
+│
+├── Rag/                       ← PostgreSQL pgvector RAG module
+│   ├── RagProperties.java     ← @ConfigurationProperties(prefix = "notep.rag")
+│   ├── RagAsyncConfig.java    ← @EnableAsync + ragTaskExecutor thread pool
+│   ├── PgVectorSchemaInitializer.java ← Auto-creates vector extension, document_chunk table & HNSW index on Postgres
+│   ├── TextChunker.java       ← Semantic paragraph/sentence chunker with title prefix & overlap
+│   ├── PageIndexEvent.java    ← Domain event (UPSERT / GROUP_CHANGED / DELETE)
+│   ├── DocumentChunkRepository.java ← JDBC pgvector upsert + tenant-filtered cosine similarity search
+│   ├── RagIndexingService.java ← @Async + @TransactionalEventListener(AFTER_COMMIT) indexer & startup backfill
+│   └── RagRetrievalService.java ← Query-time top-K tenant-filtered retrieval (skips when manual pageIds selected by default)
 │
 ├── SecurityConfig.java        ← Spring Security filter chain (@EnableWebSecurity, @EnableMethodSecurity, STATELESS)
 ├── OpenApiConfig.java         ← Swagger/OpenAPI config with Bearer JWT auth
@@ -1220,11 +1241,14 @@ All errors handled by `GlobalExceptionHandler` follow this JSON pattern (status 
 
 ## 16. APPLICATION PROPERTIES REFERENCE
 
+Shared base (`application.properties`), with profile overrides in `application-dev.properties` (default: SQL/DEBUG/TRACE logs enabled) and `application-prod.properties` (`SPRING_PROFILES_ACTIVE=prod`: SQL/TRACE logs disabled):
+
 ```properties
 spring.application.name=NoteP
+spring.profiles.active=${SPRING_PROFILES_ACTIVE:dev}
 spring.config.import=optional:file:.env[.properties],optional:classpath:application-local.properties
 
-# 1. Database (Smart Switch: Render DB_URL → PostgreSQL, otherwise local MySQL)
+# 1. Database (Smart Switch: Render DB_URL → PostgreSQL, otherwise local default)
 spring.datasource.url=${DB_URL:jdbc:mysql://localhost:3306/notep_db?createDatabaseIfNotExist=true}
 spring.datasource.username=${DB_USERNAME:root}
 spring.datasource.password=${DB_PASSWORD:}
@@ -1232,20 +1256,12 @@ spring.datasource.driver-class-name=
 
 # 2. JPA / Hibernate
 spring.jpa.database-platform=${DB_DIALECT:org.hibernate.dialect.MySQLDialect}
-spring.jpa.hibernate.ddl-auto=update
-spring.jpa.show-sql=true
-spring.jpa.properties.hibernate.format_sql=true
-logging.level.org.hibernate.orm.queries=trace
 
 # 3. Server Port
 server.port=${PORT:8081}
 
-# 4. JWT & Logging
+# 4. JWT
 jwt.secretSTR=${JWT_SECRET}
-logging.level.org.hibernate.orm.jdbc.bind=TRACE
-logging.level.org.springframework.web=DEBUG
-logging.level.org.springframework.security=DEBUG
-springdoc.enable-data-rest=false
 
 # 5. Supabase Storage (S3 API)
 supabase.s3.endpoint=${Supabase_Storage_Endpoint}
@@ -1258,9 +1274,21 @@ supabase.s3.bucket-name=${Supabase_Storage_Bucket_Name:notep-attachments}
 spring.servlet.multipart.max-file-size=10MB
 spring.servlet.multipart.max-request-size=15MB
 
-# 7. Spring AI - Google Gemini Configuration
+# 7. Spring AI - Google Gemini (Chat + Embedding)
 spring.ai.google.genai.api-key=${GOOGLE_GENAI_API_KEY:}
 spring.ai.google.genai.chat.options.model=gemini-2.5-flash
+spring.ai.google.genai.embedding.api-key=${GOOGLE_GENAI_API_KEY:}
+spring.ai.google.genai.embedding.text.options.model=${GEMINI_EMBEDDING_MODEL:text-embedding-004}
+
+# 8. RAG (pgvector) Settings
+notep.rag.enabled=${RAG_ENABLED:true}
+notep.rag.embedding-dimension=${RAG_EMBEDDING_DIM:768}
+notep.rag.chunk-size=${RAG_CHUNK_SIZE:1200}
+notep.rag.chunk-overlap=${RAG_CHUNK_OVERLAP:180}
+notep.rag.top-k=${RAG_TOP_K:5}
+notep.rag.similarity-threshold=${RAG_SIMILARITY_THRESHOLD:0.55}
+notep.rag.backfill-on-startup=${RAG_BACKFILL_ON_STARTUP:true}
+notep.rag.combine-with-manual=${RAG_COMBINE_WITH_MANUAL:false}
 ```
 
 ---
