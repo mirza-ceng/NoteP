@@ -21,7 +21,7 @@ import com.example.demo.Entities.User;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
-import org.springframework.data.rest.webmvc.ResourceNotFoundException;
+import com.example.demo.ExceptionHandling.ResourceNotFoundException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;

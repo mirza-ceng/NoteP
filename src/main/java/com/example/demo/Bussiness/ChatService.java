@@ -67,28 +67,47 @@ public class ChatService {
         List<Page> authorizedPages = new ArrayList<>();
         List<Map<String, Object>> contexts = new ArrayList<>();
         if (pageIds != null && !pageIds.isEmpty()) {
-            for (Long pageId : new java.util.LinkedHashSet<>(pageIds)) {
-                if (pageId == null) {
-                    continue;
+            java.util.LinkedHashSet<Long> uniquePageIds = new java.util.LinkedHashSet<>();
+            for (Long id : pageIds) {
+                if (id != null) {
+                    uniquePageIds.add(id);
                 }
-                Page page = pageRepository.findByIdAndUserOrGroupMember(pageId, u.getId()).orElseThrow(
-                        () -> new SecurityException("Not bulunamadı veya yetkisiz erişim! Id: " + pageId)
-                );
-                authorizedPages.add(page);
+            }
 
-                Map<String, Object> context = new HashMap<>();
-                context.put("title", page.getTitle());
-                context.put("content", page.getContent());
+            if (!uniquePageIds.isEmpty()) {
+                List<Page> fetchedPages = pageRepository.findAllAuthorizedWithAttachments(uniquePageIds, u.getId());
+                Map<Long, Page> pageById = new HashMap<>();
+                for (Page fetched : fetchedPages) {
+                    pageById.put(fetched.getId(), fetched);
+                }
 
-                List<String> fileUrls = new ArrayList<>();
-                if (page.getAttachments() != null) {
-                    for (Attachment attachment : page.getAttachments()) {
-                        fileUrls.add(attachment.getFileUrl());
+                for (Long pageId : uniquePageIds) {
+                    Page page = pageById.get(pageId);
+                    if (page == null) {
+                        throw new SecurityException("Not bulunamadı veya yetkisiz erişim! Id: " + pageId);
                     }
-                }
-                context.put("fileUrls", fileUrls);
-                contexts.add(context);
+                    authorizedPages.add(page);
 
+                    Map<String, Object> context = new HashMap<>();
+                    context.put("title", page.getTitle());
+                    context.put("content", page.getContent());
+
+                    List<String> fileUrls = new ArrayList<>();
+                    List<Map<String, String>> attachmentMetas = new ArrayList<>();
+                    if (page.getAttachments() != null) {
+                        for (Attachment attachment : page.getAttachments()) {
+                            fileUrls.add(attachment.getFileUrl());
+                            Map<String, String> meta = new HashMap<>();
+                            meta.put("fileName", attachment.getFileName());
+                            meta.put("fileUrl", attachment.getFileUrl());
+                            meta.put("fileType", attachment.getFileType());
+                            attachmentMetas.add(meta);
+                        }
+                    }
+                    context.put("fileUrls", fileUrls);
+                    context.put("attachments", attachmentMetas);
+                    contexts.add(context);
+                }
             }
 
         }

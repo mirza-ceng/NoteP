@@ -6,7 +6,7 @@ package com.example.demo.AuthenticationElements;
 
 import com.example.demo.DataAccess.UserRepository;
 import com.example.demo.Entities.User;
-import org.springframework.data.rest.webmvc.ResourceNotFoundException;
+import com.example.demo.ExceptionHandling.ResourceNotFoundException;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;

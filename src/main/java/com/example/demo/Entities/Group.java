@@ -31,8 +31,17 @@ public class Group {
     )
     private List<User> members = new ArrayList<User>();
     
-    @OneToMany(mappedBy = "group",cascade = CascadeType.ALL)
-    private List<Page> pages=new ArrayList<>();
+    @OneToMany(mappedBy = "group", cascade = {CascadeType.PERSIST, CascadeType.MERGE})
+    private List<Page> pages = new ArrayList<>();
+
+    @PreRemove
+    private void detachPagesBeforeRemove() {
+        if (pages != null) {
+            for (Page page : pages) {
+                page.setGroup(null);
+            }
+        }
+    }
 
     public Group(String name, String password) {
         this.name = name;

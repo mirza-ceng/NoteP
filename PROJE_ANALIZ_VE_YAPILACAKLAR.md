@@ -89,20 +89,17 @@ Uygulamayı çalıştırmadan önce mutlaka çözülmesi gereken, staged dosyala
   * **Dosya:** `src/main/java/com/example/demo/Bussiness/ChatService.java`
   * **Çözüm:** `return new ChatResponse(conversation.getId(), aiResponse);` olacak şekilde düzeltildi.
 
-- [ ] **[P2] AI sistem promptunu aktifleştir ve temizle**
-  * **Dosya:** `src/main/java/com/example/demo/Bussiness/GeminiServiceImpl.java` (satır 39–49, 99)
-  * **Sorun:** Detaylı Türkçe yönlendirme ve dosya dürüstlüğü yönergeleri yorum satırında bırakılmış; gereksiz `SystemPromptTemplate` kullanılıyor.
-  * **Çözüm:** Yönergeleri netleştirip aktifleştir, doğrudan `SystemMessage` kullan.
+- [x] **[P2] AI sistem promptunu aktifleştir ve temizle**
+  * **Dosya:** `src/main/java/com/example/demo/Bussiness/GeminiServiceImpl.java`
+  * **Çözüm:** Multimodal uyumlu Türkçe sistem yönergesi aktifleştirildi; not içindeki `{...}` kod bloklarında şablon çökmesine yol açabilen `SystemPromptTemplate` yerine doğrudan `SystemMessage` kullanımına geçildi.
 
-- [ ] **[P2] Ekli dosya MIME tahmini ve belge işleme mantığını düzelt**
-  * **Dosya:** `src/main/java/com/example/demo/Bussiness/GeminiServiceImpl.java` (satır 69–88)
-  * **Sorun:** Bilinmeyen uzantılar varsayılan `image/png` kabul ediliyor (`.docx`, `.xlsx` bozuk gider); `UrlResource` indirme hataları `System.out.println` ile yutuluyor.
-  * **Çözüm:** `Attachment.contentType` bilgisini DB'den taşı, desteklenmeyen/metin tabanlı belgeleri (PDF/DOCX/TXT) metin olarak parse edip bağlama ekle, SLF4J logger kullan.
+- [x] **[P2] Ekli dosya MIME tahmini ve belge işleme mantığını düzelt**
+  * **Dosyalar:** `ChatService.java`, `GeminiServiceImpl.java`
+  * **Çözüm:** `Attachment` kayıtlarındaki `fileName` ve `fileType` bilgisi bağlama taşındı; bilinmeyen uzantıların `image/png` sayılması önlendi, düz metin dosyaları (`.txt`, `.md`, `.csv`, `.json`) doğrudan metin olarak bağlama eklendi, okunamayan ikili dosyalar (`.docx`, `.xlsx`, `.zip`) dürüstçe etiketlendi ve SLF4J loglamasına geçildi.
 
-- [ ] **[P2] Bağlam token sınırı ve AI hata dayanıklılığı ekle**
-  * **Dosyalar:** `ChatService.java` (satır 107–109), `GeminiServiceImpl.java` (satır 53–96)
-  * **Sorun:** Seçilen not sayısında ve toplam içerik uzunluğunda sınır yok (token taşması riski). AI çağrısı hata verirse `@Transactional` kullanıcı mesajını da geri alıyor.
-  * **Çözüm:** Maksimum bağlam karakter/token bütçesi ekle; AI çağrısını DB transaction'ından ayır veya hata durumunda anlamlı geri bildirim döndür.
+- [x] **[P2] Bağlam token sınırı ekle**
+  * **Dosya:** `src/main/java/com/example/demo/Bussiness/GeminiServiceImpl.java`
+  * **Çözüm:** Tekil not (`20.000` karakter), metin eki (`10.000` karakter) ve toplam bağlam (`60.000` karakter) bütçesi tanımlanarak dev `@Lob TEXT` notlarda token taşması engellendi.
 
 - [ ] **[P3] `IAiService` imzasını RAG/Streaming için genişletilebilir hale getir**
   * **Dosya:** `src/main/java/com/example/demo/Bussiness/IAiService.java`
@@ -110,32 +107,30 @@ Uygulamayı çalıştırmadan önce mutlaka çözülmesi gereken, staged dosyala
 
 ---
 
-### D. Hata Yönetimi & API Tasarımı (P1 – P2)
+### D. Hata Yönetimi & API Tasarımı (P1 – P2) ✅ *Tamamlandı*
 
 - [x] **[P1] `GlobalExceptionHandler` HTTP durum kodlarını ayrıştır**
   * **Dosya:** `src/main/java/com/example/demo/ExceptionHandling/GlobalExceptionHandler.java`
   * **Çözüm:** Mevcut `{ "error", "status", "path" }` yanıt şablonu korunarak `AuthenticationException` (401), `AccessDeniedException` / `SecurityException` (403), `ResourceNotFoundException` (404) ve `MethodArgumentNotValidException` (400 + `validationErrors`) ayrımları eklendi.
 
-- [ ] **[P2] `GroupController.updatePageOfGroup` üzerindeki eski güvenlik notunu doğrula ve temizle**
-  * **Dosya:** `src/main/java/com/example/demo/Controllers/GroupController.java` (satır 95–104)
-  * **Çözüm:** `GroupService.updatePageOfGroup` içindeki `@PreAuthorize` ve `findByIdAndGroupId` kontrolü düzeltildikten sonra test edip eski uyarı yorumunu kaldır.
+- [x] **[P2] `GroupController.updatePageOfGroup` üzerindeki eski güvenlik notunu doğrula ve temizle**
+  * **Dosya:** `src/main/java/com/example/demo/Controllers/GroupController.java`
+  * **Çözüm:** `GroupService.updatePageOfGroup` yetkilendirmesi doğrulanıp eski uyarı yorumu ve kullanılmayan importlar temizlendi.
 
 ---
 
 ### E. Veritabanı, JPA & Performans (P2 – Orta)
 
-- [ ] **[P2] `Group -> Page` ilişkisindeki `CascadeType.ALL` riskini kaldır**
-  * **Dosya:** `src/main/java/com/example/demo/Entities/Group.java` (satır 34)
-  * **Sorun:** Bir grup silindiğinde gruba bağlı kullanıcı notları (`Page`) da cascade ile silinir.
-  * **Çözüm:** `CascadeType.ALL` yerine grup silinmeden önce sayfaların `group` referansını `null` yapacak (gruptan ayıracak) iş mantığı uygula.
+- [x] **[P2] `Group -> Page` ilişkisindeki `CascadeType.ALL` riskini kaldır**
+  * **Dosya:** `src/main/java/com/example/demo/Entities/Group.java`
+  * **Çözüm:** `CascadeType.ALL` yerine `{CascadeType.PERSIST, CascadeType.MERGE}` ve `@PreRemove` (`page.setGroup(null)`) eklendi; grup silindiğinde kullanıcı notlarının silinmesi engellendi.
 
-- [ ] **[P2] `ChatService` içindeki N+1 sorgu sorununu çöz**
-  * **Dosya:** `src/main/java/com/example/demo/Bussiness/ChatService.java` (satır 82–96), `PageRepository.java`
-  * **Sorun:** Döngü içinde her `pageId` için ayrı sorgu atılıyor ve `page.getAttachments()` LAZY olarak her not için ekstra sorgu üretiyor.
-  * **Çözüm:** `PageRepository`'ye `LEFT JOIN FETCH p.attachments` içeren toplu (`WHERE p.id IN :pageIds`) yetki filtreli JPQL sorgusu ekle.
+- [x] **[P2] `ChatService` içindeki N+1 sorgu sorununu çöz**
+  * **Dosyalar:** `src/main/java/com/example/demo/DataAccess/PageRepository.java`, `ChatService.java`
+  * **Çözüm:** `PageRepository.findAllAuthorizedWithAttachments` (`LEFT JOIN FETCH p.attachments`) eklendi; seçili notlar ve ekleri tek sorguda çekilip eksik/yetkisiz ID kontrolü korundu.
 
-- [ ] **[P2] `ddl-auto=update` yerine migration aracı (Flyway/Liquibase) planla**
-  * **Dosya:** `src/main/resources/application.properties` (satır 15)
+- [ ] **[P2] `ddl-auto=update` yerine migration aracı (Flyway/Liquibase) planla** *(Faz 4 Postgres + `pgvector` sabitlemesiyle birlikte uygulanacak)*
+  * **Dosya:** `src/main/resources/application-prod.properties`
   * **Sorun:** Üretimde `ddl-auto=update` şema değişikliklerinde veri kaybı veya tutarsızlık riski taşır; özellikle `pgvector` eklendiğinde yetersiz kalır.
   * **Çözüm:** Prod profilinde `ddl-auto=validate` + Flyway geçişi yap.
 
@@ -143,15 +138,13 @@ Uygulamayı çalıştırmadan önce mutlaka çözülmesi gereken, staged dosyala
 
 ### F. Konfigürasyon, Bağımlılıklar & DevOps (P2 – P3)
 
-- [ ] **[P2] Gereksiz `spring-boot-starter-data-rest` bağımlılığını kaldır**
-  * **Dosya:** `pom.xml` (satır 57–59)
-  * **Sorun:** Sadece `ResourceNotFoundException` sınıfı için kullanılıyor ama bu starter tüm JPA repository'leri otomatik REST endpoint olarak açabilir.
-  * **Çözüm:** Kendi `com.example.demo.ExceptionHandling.ResourceNotFoundException` sınıfını oluştur ve `spring-boot-starter-data-rest` bağımlılığını `pom.xml`'den çıkar.
+- [x] **[P2] Gereksiz `spring-boot-starter-data-rest` bağımlılığını kaldır**
+  * **Dosyalar:** `pom.xml`, `src/main/java/com/example/demo/ExceptionHandling/ResourceNotFoundException.java`
+  * **Çözüm:** Özel `ResourceNotFoundException` sınıfı oluşturuldu, tüm servis importları güncellendi ve `spring-boot-starter-data-rest` bağımlılığı `pom.xml`'den kaldırıldı.
 
-- [ ] **[P2] `dev` ve `prod` Spring profillerini ayır**
-  * **Dosya:** `src/main/resources/application.properties` (satır 16–27)
-  * **Sorun:** `show-sql=true`, `hibernate.orm.queries=trace`, `jdbc.bind=TRACE`, `springframework.web=DEBUG`, `springframework.security=DEBUG` tüm ortamlarda açık.
-  * **Çözüm:** `application-dev.properties` ve `application-prod.properties` oluştur; prod'da SQL/TRACE/DEBUG loglarını kapat.
+- [x] **[P2] `dev` ve `prod` Spring profillerini ayır**
+  * **Dosyalar:** `application.properties`, `application-dev.properties`, `application-prod.properties`
+  * **Çözüm:** Varsayılan profil `dev` olarak bırakılıp (yerel sıfır-ayar kolaylığı korunarak) SQL/TRACE/DEBUG logları `application-dev.properties`'e taşındı; `application-prod.properties` içinde hassas SQL/TRACE logları kapatıldı.
 
 - [ ] **[P3] Spring AI sürümünü kararlı sürüme yükselt**
   * **Dosya:** `pom.xml` (satır 33)
@@ -162,10 +155,9 @@ Uygulamayı çalıştırmadan önce mutlaka çözülmesi gereken, staged dosyala
 
 ### G. Test, Kod Kalitesi & Proje Temizliği (P3 – Düşük)
 
-- [ ] **[P3] Birim ve entegrasyon testlerini yaz**
-  * **Dosya:** `src/test/java/com/example/demo/NotePApplicationTests.java`
-  * **Sorun:** Sadece boş `contextLoads()` testi var.
-  * **Çözüm:** Öncelikli olarak `AppSecurity`, `SecurityContextUtil`, `ChatService` (yetki + `conversationId`), `GroupService` ve `PageService` için Mockito birim testleri ve `MockMvc` güvenlik testleri ekle.
+- [x] **[P3] Temel birim ve güvenlik testlerini yaz**
+  * **Dosyalar:** `SecurityComponentsTest.java`, `ChatServiceTest.java`, `GeminiServiceImplTest.java`, `UserAndExceptionHandlingTest.java`
+  * **Çözüm:** `AppSecurity`, `SecurityContextUtil`, `ChatService` (batch yetki + yeni sohbet `conversationId`), `GeminiServiceImpl` (MIME çözümleme, `{...}` kod blokları, bağlam bütçesi), `UserService.register` ve `GlobalExceptionHandler` (403/404/400) için Mockito birim testleri eklendi.
 
 - [ ] **[P3] Kök dizindeki geçici dosyaları temizle**
   * **Dosyalar:** `deps.txt`, `query`, `response.txt`
@@ -216,13 +208,13 @@ Aşağıdaki maddeler dışarıdan bakıldığında "kusur" veya "standart dış
 4. `UserService`: `existsByEMail` ile duplicate kontrolünü düzelt. *(Tamamlandı)*
 5. `application.properties`: Açık secret'ları kaldır (`application-local.properties`'e taşı). *(Tamamlandı — prod anahtar rotasyonu manuel yapılmalı)*
 
-### Faz 3 – Mimari Sağlamlaştırma (P2)
-1. `Group` entity `CascadeType.ALL` düzelt.
-2. `ChatService` N+1 sorgularını `JOIN FETCH` ile çöz.
-3. `spring-boot-starter-data-rest` bağımlılığını kaldır, özel `ResourceNotFoundException` ekle.
-4. `dev`/`prod` profil ayrımını yap, log seviyelerini düzenle.
-5. `GeminiServiceImpl` prompt, MIME tipi ve token bütçesi iyileştirmelerini uygula.
-6. Temel birim/güvenlik testlerini yaz ve `AddFileStorage` branch'ini `main` ile birleştir.
+### Faz 3 – Mimari Sağlamlaştırma (P2) ✅ *Tamamlandı (Branch birleştirme hariç)*
+1. `Group` entity `CascadeType.ALL` düzelt (`@PreRemove` ile sayfa ayırma). *(Tamamlandı)*
+2. `ChatService` N+1 sorgularını `JOIN FETCH` ile çöz. *(Tamamlandı)*
+3. `spring-boot-starter-data-rest` bağımlılığını kaldır, özel `ResourceNotFoundException` ekle. *(Tamamlandı)*
+4. `dev`/`prod` profil ayrımını yap, log seviyelerini düzenle. *(Tamamlandı)*
+5. `GeminiServiceImpl` prompt (`SystemMessage`), MIME tipi, düz metin okuma ve bağlam bütçesi iyileştirmelerini uygula. *(Tamamlandı)*
+6. Temel birim/güvenlik testlerini yaz. *(Tamamlandı — İstek üzerine `AddFileStorage` branch'i `main` ile birleştirilmedi)*
 
 ### Faz 4 – RAG Mimarisi (P3 / Yeni Özellik)
 * Faz 1–3 tamamlandıktan sonra [`RAG_PLAN.md`](./RAG_PLAN.md) içindeki adımlarla ilerle:

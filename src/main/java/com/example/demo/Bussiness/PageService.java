@@ -17,7 +17,7 @@ import com.example.demo.Entities.Page;
 import com.example.demo.Entities.User;
 import java.util.List;
 import java.util.stream.Collectors;
-import org.springframework.data.rest.webmvc.ResourceNotFoundException;
+import com.example.demo.ExceptionHandling.ResourceNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;

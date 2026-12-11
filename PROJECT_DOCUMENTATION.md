@@ -42,10 +42,13 @@ The application supports both MySQL (local development) and PostgreSQL (producti
 
 **application.properties logic:**
 ```properties
+# Loads git-ignored local secrets (.env or application-local.properties) when present
+spring.config.import=optional:file:.env[.properties],optional:classpath:application-local.properties
+
 # If DB_URL env var is set → PostgreSQL; otherwise → MySQL (localhost)
 spring.datasource.url=${DB_URL:jdbc:mysql://localhost:3306/notep_db?createDatabaseIfNotExist=true}
 spring.datasource.username=${DB_USERNAME:root}
-spring.datasource.password=${DB_PASSWORD:mirza6445}
+spring.datasource.password=${DB_PASSWORD:}
 spring.datasource.driver-class-name=   # Auto-detected from URL
 spring.jpa.database-platform=${DB_DIALECT:org.hibernate.dialect.MySQLDialect}
 spring.jpa.hibernate.ddl-auto=update
@@ -269,13 +272,15 @@ ChatMessage ──ManyToOne──→ Conversation (A message belongs to one conv
 
 ```
 src/main/java/com/example/demo/
-├── AuthenticationElements/    ← JWT utilities, login DTOs, auth filter
+├── AuthenticationElements/    ← JWT utilities, login DTOs, auth filter, security context helper
 │   ├── JWTFilter.java         ← OncePerRequestFilter: validates JWT on every request
 │   ├── JWTUtil.java           ← Token generation, extraction, validation
 │   ├── LoginRequest.java      ← { eMail, password }
-│   └── LoginResponse.java     ← { token, message, user (UserResponse) }
+│   ├── LoginResponse.java     ← { token, message, user (UserResponse) }
+│   └── SecurityContextUtil.java ← Centralized helper to fetch authenticated User / email safely
 │
-├── Bussiness/                 ← Service layer (business logic)
+├── Bussiness/                 ← Service layer (business logic & method-security evaluator)
+│   ├── AppSecurity.java       ← @Component("appSecurity"): isPageOwner & isGroupMember for @PreAuthorize
 │   ├── UserService.java       ← User CRUD, auth, profile, implements UserDetailsService
 │   ├── GroupService.java      ← Group CRUD, membership, page management (join by name+password)
 │   ├── PageService.java       ← Page CRUD, group assignment, file attachment management
@@ -313,12 +318,13 @@ src/main/java/com/example/demo/
 │   └── AttachmentMapper.java  ← Attachment ↔ AttachmentResponse
 │
 ├── DataAccess/                ← Spring Data JPA Repositories
-│   ├── UserRepository.java    ← findByEMail, existsByEMailAndName, updatePasswordByEmail (@Modifying @Query)
-│   ├── PageRepository.java    ← findByIdAndUserId, findByUserId, findByGroupId, findByUserIdAndGroupId,
+│   ├── UserRepository.java    ← findByEMail, existsByEMail, existsByEMailAndName, updatePasswordByEmail (@Modifying @Query)
+│   ├── PageRepository.java    ← findByIdAndUserId, findByIdAndGroupId, findByIdAndUserIdAndGroupId,
+│   │                            findByUserId, findByGroupId, findByUserIdAndGroupId, existsByIdAndUserEMail,
 │   │                            findByIdAndUserOrGroupMember (@Query with LEFT JOIN for group member access)
-│   ├── GroupRepository.java   ← findByName, findByMembersId, existsByIdAndMembersId
+│   ├── GroupRepository.java   ← findByName, findByMembersId, existsByIdAndMembersId, existsByIdAndMembersEMail
 │   ├── AttachmentRepository.java ← findByPageId
-│   ├── ConversationRepository.java ← findByUserIdOrderByCreatedDateDesc, findByIdAndUserId
+│   ├── ConversationRepository.java ← findByUserIdOrderByCreatedDateDesc, findByIdAndUserId, existsByIdAndUserId
 │   └── ChatMessageRepository.java ← findByConversationIdOrderByCreatedDateAsc (with/without Pageable)
 │
 ├── Entities/                  ← JPA entities
@@ -331,9 +337,9 @@ src/main/java/com/example/demo/
 │   └── Role.java              → enum: USER, ASSISTANT
 │
 ├── ExceptionHandling/
-│   └── GlobalExceptionHandler.java  ← @ControllerAdvice exception handler
+│   └── GlobalExceptionHandler.java  ← @ControllerAdvice exception handler (400/401/403/404/500 + validationErrors)
 │
-├── SecurityConfig.java        ← Spring Security filter chain config
+├── SecurityConfig.java        ← Spring Security filter chain (@EnableWebSecurity, @EnableMethodSecurity, STATELESS)
 ├── OpenApiConfig.java         ← Swagger/OpenAPI config with Bearer JWT auth
 ├── StorageConfig.java         ← Supabase S3 client configuration (S3Client bean)
 └── NotePApplication.java      ← Main class (@SpringBootApplication, @EnableJpaAuditing)
@@ -353,21 +359,25 @@ src/main/java/com/example/demo/
 
 - **Library:** `io.jsonwebtoken` (jjwt) 0.12.5
 - **Algorithm:** HMAC-SHA256 (via `Keys.hmacShaKeyFor`)
-- **Secret Key:** From `application.properties` → `jwt.secretSTR`
+- **Secret Key:** From `application.properties` → `jwt.secretSTR=${JWT_SECRET}` (provided via environment variable, `.env`, or git-ignored `application-local.properties`)
 - **Expiration:** 5 hours from generation
 - **Claims:** `subject` = user's email (eMail)
 - **Token in response:** The `login` endpoint extracts the token from `LoginResponse` and returns it as a **raw string** (not JSON).
 
 ### Security Configuration (`SecurityConfig.java`)
 
+`@EnableWebSecurity` and `@EnableMethodSecurity` are both active:
+
 ```java
 http
+  .cors(Customizer.withDefaults())
   .csrf(csrf -> csrf.disable())
   .httpBasic(httpBasic -> httpBasic.disable())
+  .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
   .authorizeHttpRequests(auth -> auth
-    .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll()
-    .requestMatchers("/api/auth/**").permitAll()   // register + login are public
-    .anyRequest().authenticated()                   // everything else needs JWT
+    .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll()
+    .requestMatchers("/api/auth/login", "/api/auth/register").permitAll()   // only login & register are public
+    .anyRequest().authenticated()                                           // everything else (/api/auth/me, /api/auth/update, etc.) needs JWT
   )
   .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
 ```
@@ -379,7 +389,7 @@ http
 - Extracts email from token using `JWTUtil.extractEMail()`
 - Validates token with `JWTUtil.validateToken()`
 - Sets `UsernamePasswordAuthenticationToken` in `SecurityContextHolder`
-- On invalid/expired token → Spring Security returns 401/403 automatically
+- On missing/invalid/expired token → Spring Security rejects protected endpoints automatically
 
 ### BCryptPasswordEncoder
 
@@ -388,18 +398,19 @@ http
 - Used in `UserService.logIn()` to verify passwords via `passwordEncoder.matches()`
 - Used in `GroupService` to hash and verify group passwords
 
-### How Authentication Works in Services
+### Authentication & Method-Level Authorization in Services
 
-Each service method that needs authentication calls:
-```java
-private User getAuthanticatedUser() {
-    String eMail = SecurityContextHolder.getContext().getAuthentication().getName();
-    return userRepository.findByEMail(eMail)
-        .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + eMail));
-}
-```
-
-This retrieves the currently authenticated user from the security context (set by JWTFilter).
+1. **`SecurityContextUtil` (`AuthenticationElements/SecurityContextUtil.java`):**
+   Centralized component injected into services (`UserService`, `PageService`, `GroupService`, `ChatService`) to retrieve the current user or email safely (rejecting null, unauthenticated, or `AnonymousAuthenticationToken` principals):
+   ```java
+   User currentUser = securityContextUtil.getAuthenticatedUser();
+   String currentEmail = securityContextUtil.getAuthenticatedUserEMail();
+   ```
+2. **`AppSecurity` (`Bussiness/AppSecurity.java` — `@Component("appSecurity")`):**
+   Provides declarative ownership and membership checks used with `@PreAuthorize` on `PageService` and `GroupService` methods:
+   - `isPageOwner(Long pageId, String userEMail)` → `pageRepository.existsByIdAndUserEMail(pageId, userEMail)`
+   - `isGroupMember(Long groupId, String userEMail)` → `groupRepository.existsByIdAndMembersEMail(groupId, userEMail)`
+   - Failing a `@PreAuthorize` check throws Spring Security's `AccessDeniedException`, mapped to **HTTP 403 Forbidden** by `GlobalExceptionHandler`.
 
 ---
 
@@ -495,7 +506,8 @@ This retrieves the currently authenticated user from the security context (set b
     "content": "Spring Boot çalışma notları",
     "groupId": null,
     "ownerId": 1,
-    "ownerName": "Ali"
+    "ownerName": "Ali",
+    "attachments": []
   }
 ]
 ```
@@ -509,37 +521,37 @@ This retrieves the currently authenticated user from the security context (set b
 }
 // Success Response (200)
 { "message": "Update başarılı." }
-// Error (400) - if page not found or not owned by user
-{ "error": "Page not found ", "status": 400, "path": "/api/pages/1" }
+// Error (403) - if not owned by user (or page does not exist during @PreAuthorize check)
+{ "error": "Access Denied", "status": 403, "path": "/api/pages/1" }
 ```
 
 #### DELETE `/api/pages/{id}`
 ```json
 // Success Response (200)
 { "message": "Silme işlemi başarılı." }
-// Error (400)
-{ "error": "GÜVENLİK İHLALİ: Başkasına ait bir notu silemezsiniz!", "status": 400, "path": "/api/pages/1" }
+// Error (403) - if not owned by user
+{ "error": "Access Denied", "status": 403, "path": "/api/pages/1" }
 ```
 
 #### PUT `/api/pages/{pageId}/add-to-group/{groupId}`
 ```json
 // No request body
+// Requires @PreAuthorize: user must own the page AND be a member of the target group
 // Success Response (200)
 { "message": "Not başarıyla gruba dahil edildi." }
 // Possible errors:
-// "Page is not exist or You are not owner." (400)
-// "Group is not found." (400)
-// "You are not member of this group!" (400)
+// "Access Denied" (403) - not page owner or not a member of target group
 ```
 
 #### PUT `/api/pages/{pageId}/remove-from-group`
 ```json
 // No request body
+// Requires @PreAuthorize: user must own the page
 // Success Response (200)
 { "message": "Not gruptan cıkarıldı." }
 // Possible errors:
+// "Access Denied" (403) - not page owner
 // "Page doesn't have a group" (400)
-// "You are not member of this group!" (400)
 ```
 
 #### POST `/api/pages/{pageId}/attachments` (Upload File)
@@ -550,15 +562,15 @@ This retrieves the currently authenticated user from the security context (set b
 {
   "id": 1,
   "fileName": "document.pdf",
-  "fileUrl": "https://<supabase>/storage/v1/.../pages/1/document.pdf",
+  "fileUrl": "https://<supabase>/storage/v1/.../pages/1/<uuid>.pdf",
   "fileType": "application/pdf",
   "fileSize": 1024000,
   "createdTime": "2025-06-19T03:00:00"
 }
 ```
 - **Possible errors:**
-  - "Not bulunamadı veya bu işlem için yetkiniz yok." (400)
-- **Storage path:** Files are uploaded to Supabase S3 under `pages/{pageId}/` folder
+  - `"Access Denied"` (403) — user does not own the page
+- **Storage path:** Files are uploaded to Supabase S3 under `pages/{pageId}/{uuid}.{ext}`
 - **File size limits:** max 10MB per file, max 15MB per request
 
 #### DELETE `/api/pages/{pageId}/attachments/{attachmentId}` (Delete File)
@@ -567,9 +579,9 @@ This retrieves the currently authenticated user from the security context (set b
 { "message": "Dosya Silme Basarili" }
 ```
 - **Possible errors:**
-  - "Not bulunamadı veya bu işlem için yetkiniz yok." (400)
-  - "Dosya Bulunamadı." (400)
-  - "Bu dosya belirtilen nota ait değil!" (400)
+  - `"Access Denied"` (403) — user does not own the page
+  - `"\"Dosya bulunamadı : \"<id>"` (404) — attachment does not exist
+  - `"Bu dosya belirtilen nota ait değil!"` (400) — attachment belongs to a different page
 - Both the database record and the actual file in Supabase S3 are deleted
 
 ### 6.3 Group Endpoints (`/api/groups/`) - All require JWT
@@ -631,12 +643,13 @@ Note: This only returns groups the current user is a member of. Pages list may b
       "content": "Spring Boot notları",
       "groupId": 1,
       "ownerId": 1,
-      "ownerName": "Ali"
+      "ownerName": "Ali",
+      "attachments": []
     }
   ]
 }
-// Error (400)
-{ "error": "GUVENLIK IHLALI:Uyesı olmadıgınız bır grubun ıcerıgını goremezsınız!", "status": 400, "path": "/api/groups/2" }
+// Error (403) - if user is not a member of the group
+{ "error": "Access Denied", "status": 403, "path": "/api/groups/2" }
 ```
 
 #### POST `/api/groups/join`
@@ -660,8 +673,7 @@ Note: This only returns groups the current user is a member of. Pages list may b
 // Success Response (200)
 { "message": "Ayrılma işlemi başarılı." }
 // Possible errors:
-// "This group doesn't exist!" (400)
-// "You are not member" (400)
+// "Access Denied" (403) - user is not a member of the group (or group does not exist)
 ```
 
 #### GET `/api/groups/{id}/pages`
@@ -674,10 +686,11 @@ Note: This only returns groups the current user is a member of. Pages list may b
     "content": "Spring Boot notları",
     "groupId": 1,
     "ownerId": 1,
-    "ownerName": "Ali"
+    "ownerName": "Ali",
+    "attachments": []
   }
 ]
-// Note: Returns ALL pages in the group, not just the current user's pages
+// Note: Returns ALL pages in the group (read-only view for members); non-members get 403
 ```
 
 #### PUT `/api/groups/{id}/pages/{pageId}`
@@ -689,10 +702,12 @@ Note: This only returns groups the current user is a member of. Pages list may b
 }
 // Success Response (200)
 { "message": "Update başarılı." }
-// Error (400)
-{ "error": "You are not member of this group!", "status": 400, "path": "/api/groups/1/pages/5" }
+// Error (403) - if user is not a member of the group OR not the owner of the page
+{ "error": "Access Denied", "status": 403, "path": "/api/groups/1/pages/5" }
+// Error (404) - if the page does not belong to the specified group
+{ "error": "Page not found!       ", "status": 404, "path": "/api/groups/1/pages/5" }
 ```
-This endpoint allows any **group member** (not just the page owner) to update a page that is part of a group.
+This endpoint requires **both** group membership and page ownership (`@PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name) and @appSecurity.isPageOwner(#pageId, authentication.name)")`), and verifies via `pageRepository.findByIdAndGroupId(pageId, groupId)` that the page actually belongs to that group. Other group members can read group pages, but **only the page owner** can update their own page.
 
 ### 6.4 Chat Endpoints (`/api/chat/`) - All require JWT
 
@@ -738,18 +753,18 @@ This endpoint allows any **group member** (not just the page owner) to update a 
   - `conversationId` (Long, nullable) - Optional conversation ID. If null → new conversation is created with the first 30 chars of the message as title. If provided → continues the existing conversation (must belong to the authenticated user).
 - **How it works:**
   1. `ChatController` receives the `ChatRequest`
-  2. `ChatService.handleChatWithContext()` retrieves authenticated user
-  3. If `conversationId` is null → creates a new `Conversation` (title = first 30 chars of message + "..."). If provided → validates via `ConversationRepository.findByIdAndUserId()` (checks ownership)
-  4. For each page ID, it fetches the page using `PageRepository.findByIdAndUserOrGroupMember()` (allows access if user owns the page OR is a member of the page's group)
-  5. Creates context objects containing title, content, and file URLs for each page
+  2. `ChatService.handleChatWithContext()` retrieves authenticated user via `SecurityContextUtil`
+  3. If `conversationId` is null → creates and saves a new `Conversation` (title = first 30 chars of message + "..."). If provided → validates via `ConversationRepository.findByIdAndUserId()` (checks ownership; throws `SecurityException` → `403` otherwise)
+  4. Deduplicates `pageIds` (`LinkedHashSet`), skips nulls, and for each page ID fetches the page using `PageRepository.findByIdAndUserOrGroupMember()` (allows access if user owns the page OR is a member of the page's group; throws `SecurityException` → `403` otherwise)
+  5. Syncs the validated pages onto the conversation via `conversation.setPages(authorizedPages)` (`conversation_pages` join table) and creates context objects containing title, content, and file URLs
   6. Loads the last 20 messages of the conversation as history (via `PageRequest.of(0, 20)`)
   7. Passes context + history to `IAiService.generateResponse(userMessage, contexts, history)`
   8. Saves both the user message and the AI response as `ChatMessage` records (roles: USER/ASSISTANT)
   9. `GeminiServiceImpl` implements the AI service using Spring AI's `ChatModel` (Google Gemini 2.5 Flash)
-  10. The system prompt instructs the AI to act as NoteP's smart assistant, answering in Turkish
+  10. The system prompt instructs the AI to act as NoteP's smart assistant
   11. File URLs from attachments are loaded as `Media` objects (images, PDFs, etc.) and sent to Gemini for multimodal understanding
   12. Conversation history is added as alternating `UserMessage` / `AssistantMessage` objects before the current message
-  13. Returns `ChatResponse` (conversationId + response)
+  13. Returns `ChatResponse(conversation.getId(), aiResponse)`
 - **Validation:** `message` field cannot be blank (`@NotBlank`)
 
 #### GET `/api/chat/conversations`
@@ -773,14 +788,14 @@ This endpoint allows any **group member** (not just the page owner) to update a 
 ]
 ```
 - Returns all messages of a conversation, ordered by `createdDate ASC`
-- Only accessible by the conversation owner (validated via `ConversationRepository.findByIdAndUserId()`)
-- Throws `SecurityException` if not owned by the current user
+- Only accessible by the conversation owner (validated via `ConversationRepository.existsByIdAndUserId()`)
+- Throws `SecurityException` (`403 Forbidden`) if not owned by the current user
 
 #### DELETE `/api/chat/conversations/{id}`
 ```json
 // Success (204 No Content) - empty body
-// Error (400)
-{ "error": "Oturum bulunamadı veya yetkisiz erişim!", "status": 400, "path": "/api/chat/conversations/99" }
+// Error (403)
+{ "error": "Oturum bulunamadı veya yetkisiz erişim!", "status": 403, "path": "/api/chat/conversations/99" }
 ```
 - Deletes a conversation (and its messages via `orphanRemoval = true`)
 - Only the conversation owner can delete it
@@ -810,14 +825,17 @@ This endpoint allows any **group member** (not just the page owner) to update a 
 
 Handled by `GlobalExceptionHandler.java` (a `@ControllerAdvice` class):
 
-| Exception               | HTTP Status | Response Format                                  |
-| ----------------------- | ----------- | ------------------------------------------------ |
-| RuntimeException        | 400         | `{ "error": "<message>", "status": 400, "path": "..." }` |
-| IllegalArgumentException | 400         | `{ "error": "<message>", "status": 400, "path": "..." }` |
-| Exception (generic)     | 500         | `{ "error": "Internal Server Error", "status": 500, "path": "..." }` |
-| No/invalid JWT token    | 401/403     | Handled by Spring Security (not custom handler) |
-| ResourceNotFoundException | 400       | `{ "error": "<message>", "status": 400, "path": "..." }` |
-| SecurityException        | 400         | `{ "error": "<message>", "status": 400, "path": "..." }` (used in ChatService) |
+| Exception                        | HTTP Status | Response Format                                                                 |
+| -------------------------------- | ----------- | ------------------------------------------------------------------------------- |
+| AuthenticationException          | 401         | `{ "error": "<message>", "status": 401, "path": "..." }`                        |
+| AccessDeniedException            | 403         | `{ "error": "Access Denied", "status": 403, "path": "..." }` (`@PreAuthorize`)  |
+| SecurityException                | 403         | `{ "error": "<message>", "status": 403, "path": "..." }` (`ChatService` / auth) |
+| ResourceNotFoundException        | 404         | `{ "error": "<message>", "status": 404, "path": "..." }`                        |
+| MethodArgumentNotValidException  | 400         | `{ "error": "<summary>", "validationErrors": { "<field>": "<msg>" }, "status": 400, "path": "..." }` |
+| IllegalArgumentException         | 400         | `{ "error": "<message>", "status": 400, "path": "..." }`                        |
+| RuntimeException (business rule) | 400         | `{ "error": "<message>", "status": 400, "path": "..." }`                        |
+| Exception (generic)              | 500         | `{ "error": "Internal Server Error", "status": 500, "path": "..." }`            |
+| Missing/invalid JWT filter block | 401/403     | Handled by Spring Security filter chain before reaching controllers             |
 
 ---
 
@@ -855,10 +873,16 @@ Handled by `GlobalExceptionHandler.java` (a `@ControllerAdvice` class):
 
 ### Production (Render)
 - Deployed on Render.com with PostgreSQL
-- Environment variables: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `PORT`, `jwt.secretSTR`, `GOOGLE_GENAI_API_KEY`
+- Environment variables:
+  - Database: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DIALECT` (`org.hibernate.dialect.PostgreSQLDialect`)
+  - Server & Auth: `PORT`, `JWT_SECRET`
+  - Supabase S3: `Supabase_Storage_Endpoint`, `Supabase_Storage_Region`, `Supabase_Storage_Access_Key`, `Supabase_Storage_Secret_Key`, `Supabase_Storage_Bucket_Name`
+  - AI: `GOOGLE_GENAI_API_KEY`
 - Automatic deploy from GitHub on push
 
-### Local Run
+### Local Configuration & Run
+Secrets are never committed to `application.properties`. Locally, provide `DB_PASSWORD`, `JWT_SECRET`, `Supabase_Storage_*`, and `GOOGLE_GENAI_API_KEY` in git-ignored `src/main/resources/application-local.properties` or `.env`.
+
 ```bash
 # Windows
 .\mvnw.cmd spring-boot:run
@@ -884,82 +908,77 @@ Handled by `GlobalExceptionHandler.java` (a `@ControllerAdvice` class):
 
 ### User Registration
 - Password is BCrypt-hashed before saving to DB
-- Duplicate check: `userRepository.existsByEMailAndName()`
-- If user exists with same email AND name → throws "This User Already Existed."
+- Duplicate check: `userRepository.existsByEMail()`
+- If user exists with the same email → throws `"This User Already Existed."` (400)
 
 ### Login
-- Finds user by email → throws "User not found" if missing
+- Finds user by email → throws `ResourceNotFoundException("User not found")` (404) if missing
 - Verifies password with BCrypt `passwordEncoder.matches()`
 - If password matches → generates JWT token (5-hour expiry) with email as subject
 - Returns token as **raw string** (not JSON object!)
 
 ### Get Profile
-- `GET /api/auth/me` returns the current authenticated user's profile (id, name, surName, eMail)
-- Uses `getAuthanticatedUser()` to retrieve user from security context
+- `GET /api/auth/me` (JWT required) returns the current authenticated user's profile (`id`, `name`, `surName`, `eMail`)
+- Uses `securityContextUtil.getAuthenticatedUser()` to retrieve user from security context
 
 ### Password Update
-- Only password can be updated (name, surName, eMail cannot be changed)
+- `PUT /api/auth/update` (JWT required) — only password can be updated (`name`, `surName`, `eMail` cannot be changed)
+- Retrieves current email via `securityContextUtil.getAuthenticatedUserEMail()`
 - Uses `@Modifying @Query` in `UserRepository.updatePasswordByEmail()` for direct DB update
 - Password is BCrypt-hashed before persistence
 
 ### Page Ownership & Security
-- Users can only update/delete their own pages (`pageRepository.findByIdAndUserId()`)
-- Users can only add their own pages to groups
-- Delete check: verifies `page.getUser().geteMail().equals(currentUserEMail)`
+- Enforced declaratively via `@PreAuthorize("@appSecurity.isPageOwner(#pageId, authentication.name)")`
+- Users can only update, delete, add/remove from a group, or upload/delete attachments on **their own** pages
+- Adding a page to a group additionally enforces `@appSecurity.isGroupMember(#groupId, authentication.name)`
+- Deleting a page deletes all its files from Supabase S3 before deleting the DB entity
 
 ### Page Access for Chat
 - `ChatService` uses `PageRepository.findByIdAndUserOrGroupMember()` which allows page access if:
   - The user owns the page, OR
   - The user is a member of the group the page belongs to
-- This is implemented via a custom JPQL query with LEFT JOIN
+- Only pages passing this check are stored in `conversation_pages` (`conversation.setPages(authorizedPages)`)
 
 ### Group Membership & Security
 - When creating a group, the creator is automatically added as a member
 - Group passwords are BCrypt-hashed
-- Group details/pages can only be viewed by **members** of the group
-- To join a group, user must provide the correct group **name** AND **password** (via JoinRequest with groupName + password)
-- Any group member can update pages belonging to the group (checked via `groupRepository.existsByIdAndMembersId()`) - **this means ANY group member can edit ANY page in the group**
+- Group details/pages can only be viewed by **members** of the group (`@PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name)")`)
+- To join a group, user must provide the correct group **name** AND **password** (via `JoinRequest` with `groupName` + `password`)
+- Updating a page via `PUT /api/groups/{id}/pages/{pageId}` requires **both** group membership AND page ownership (`@PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name) and @appSecurity.isPageOwner(#pageId, authentication.name)")`), plus `pageRepository.findByIdAndGroupId(pageId, groupId)` verification that the page belongs to that group. Other group members have read-only access to the group's pages.
 - Users can leave a group via `DELETE /api/groups/{id}` which:
-  - Finds the group by ID
-  - Checks if the current user is a member
-  - Removes the user from the group's members list
-  - Removes the group from the user's groups list (bidirectional relationship maintenance)
+  - Verifies membership via `@PreAuthorize`
+  - Removes the user from the group's members list and removes the group from the user's groups list (bidirectional relationship maintenance)
   - Saves the group
 
 ### Page ↔ Group Relationship
 - A page can be in at most one group (or none)
 - Adding to group: sets `page.setGroup(group)` and adds page to `group.getPages()`
 - Removing from group: sets `page.setGroup(null)` and removes page from `group.getPages()`
-- If page is already in a group, adding it to another group just replaces the reference
+- If page is already in a group, adding it to another group replaces the reference
 
 ### Auditing
 - `@EnableJpaAuditing` in main application class
-- `@EntityListeners(AuditingEntityListener.class)` on Page entity
-- `@CreatedDate` on `createdDate` field (auto-set on creation)
+- `@EntityListeners(AuditingEntityListener.class)` on `Page` and `Attachment` entities
+- `@CreatedDate` on `createdDate` / `createdTime` fields (auto-set on creation)
 - `@LastModifiedDate` on `lastUpdateDate` field (auto-set on update)
 
 ### Data Flow for Creating a Page
-1. Controller receives `PageRequest` (title + content)
-2. Service creates `new Page(dto.getTitle(), dto.getContent())` (not using mapper)
-3. Sets `page.setUser(null)` then `page.setUser(authenticatedUser)`
+1. Controller receives `PageRequest` (`title` + `content`)
+2. Service resolves authenticated user via `securityContextUtil.getAuthenticatedUser()`
+3. Service creates `new Page(dto.getTitle(), dto.getContent())` and calls `page.setUser(u)`
 4. Saves via `pageRepository.save(page)`
 
 ### AI Chat Data Flow (Multi-Turn)
-1. Controller receives `ChatRequest` (message + optional pageIds + optional conversationId)
-2. `ChatService` retrieves authenticated user
-3. If `conversationId` is null → creates new `Conversation` (title = first 30 chars of user message). If provided → validates ownership via `findByIdAndUserId()`
-4. For each pageId, fetches the page (checks ownership OR group membership via `findByIdAndUserOrGroupMember`)
-5. Gathers context: title, content, and file attachment URLs
-6. Loads last 20 chat messages as history (via `ChatMessageRepository.findByConversationIdOrderByCreatedDateAsc` with Pageable)
+1. Controller receives `ChatRequest` (`message` + optional `pageIds` + optional `conversationId`)
+2. `ChatService` retrieves authenticated user via `securityContextUtil.getAuthenticatedUser()`
+3. If `conversationId` is null → creates and saves new `Conversation` (title = first 30 chars of user message). If provided → validates ownership via `findByIdAndUserId()`
+4. Deduplicates `pageIds` (`LinkedHashSet`) and for each non-null `pageId` verifies ownership OR group membership via `findByIdAndUserOrGroupMember()`
+5. Persists `conversation.setPages(authorizedPages)` and gathers context: `title`, `content`, and attachment `fileUrls`
+6. Loads last 20 chat messages as history (via `ChatMessageRepository.findByConversationIdOrderByCreatedDateAsc` with `Pageable`)
 7. Calls `IAiService.generateResponse(userMessage, contexts, history)`
-8. Saves user's message and AI response as `ChatMessage` records (roles USER/ASSISTANT)
-9. `GeminiServiceImpl` creates:
-   - System prompt (Turkish, instructs AI to be NoteP assistant)
-   - Context text from note content
-   - Media objects from attachment file URLs (images, PDFs, etc.)
-   - History messages as alternating `UserMessage` / `AssistantMessage` objects
-10. Sends to Google Gemini 2.5 Flash via Spring AI `ChatModel.call()`
-11. Returns `ChatResponse` (conversationId + response text)
+8. Saves user's message and AI response as `ChatMessage` records (roles `USER`/`ASSISTANT`)
+9. `GeminiServiceImpl` builds system message + note context, conversation history (`UserMessage` / `AssistantMessage`), and current `UserMessage` with multimodal `Media` attachments, then calls Google Gemini 2.5 Flash via `chatModel.call()`
+10. Returns `ChatResponse(conversation.getId(), aiResponse)`
 
 ### Conversation Management
 - **Create:** Automatically created when `conversationId` is null on `POST /api/chat`. Title derived from first 30 chars of the message.
@@ -981,11 +1000,12 @@ interface IMapper<Response, Entity> {
 
 Each mapper implements this interface. Additional methods exist per mapper:
 
-| Mapper          | Methods                                                                 |
-| --------------- | ----------------------------------------------------------------------- |
-| **UserMapper**  | `toResponse(User)`, `toRequest(User)`, `toResponseList(List<User>)`, `toEntity(UserRequest)` |
-| **PageMapper**  | `toResponse(Page)`, `toResponseList(List<Page>)`, `toEntity(PageRequest)`, `updateEntityWithResponse(Page, PageRequest)` |
-| **GroupMapper** | `toResponse(Group)`, `toResponseList(List<Group>)`, `toEntity(GroupRequest)` (uses UserMapper and PageMapper internally) |
+| Mapper               | Methods                                                                 |
+| -------------------- | ----------------------------------------------------------------------- |
+| **UserMapper**       | `toResponse(User)`, `toRequest(User)`, `toResponseList(List<User>)`, `toEntity(UserRequest)` |
+| **PageMapper**       | `toResponse(Page)`, `toResponseList(List<Page>)`, `toEntity(PageRequest)`, `updateEntityWithResponse(Page, PageRequest)` |
+| **GroupMapper**      | `toResponse(Group)`, `toResponseList(List<Group>)`, `toEntity(GroupRequest)` (uses UserMapper and PageMapper internally) |
+| **AttachmentMapper** | `toResponse(Attachment)`, `toResponseList(List<Attachment>)`            |
 
 Key note about `PageMapper.updateEntityWithResponse()`:
 - Only updates `content`, `title`, and `lastUpdateDate`
@@ -995,16 +1015,35 @@ Key note about `PageMapper.updateEntityWithResponse()`:
 
 ## 14. IMPORTANT CODE SNIPPETS
 
-### How to get current authenticated user in any service:
+### How to get current authenticated user or email in any service (`SecurityContextUtil`):
 ```java
-String eMail = SecurityContextHolder.getContext().getAuthentication().getName();
-User user = userRepository.findByEMail(eMail)
-    .orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + eMail));
+// AuthenticationElements/SecurityContextUtil.java
+User currentUser = securityContextUtil.getAuthenticatedUser();
+String currentEmail = securityContextUtil.getAuthenticatedUserEMail();
 ```
 
-### How to get current user's email (no DB query needed):
+### How declarative ownership & group membership checks work (`AppSecurity` + `@PreAuthorize`):
 ```java
-String eMail = SecurityContextHolder.getContext().getAuthentication().getName();
+// Bussiness/AppSecurity.java (@Component("appSecurity"))
+public boolean isPageOwner(Long pageId, String userEMail) {
+    if (pageId == null || userEMail == null) return false;
+    return pageRepository.existsByIdAndUserEMail(pageId, userEMail);
+}
+
+public boolean isGroupMember(Long groupId, String userEMail) {
+    if (groupId == null || userEMail == null) return false;
+    return groupRepository.existsByIdAndMembersEMail(groupId, userEMail);
+}
+
+// Example usage in GroupService.java:
+@PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name) and @appSecurity.isPageOwner(#pageId, authentication.name)")
+@Transactional
+public void updatePageOfGroup(Long groupId, Long pageId, PageRequest pageReq) {
+    Page originPage = pageRepository.findByIdAndGroupId(pageId, groupId)
+        .orElseThrow(() -> new ResourceNotFoundException("Page not found!       "));
+    pageMapper.updateEntityWithResponse(originPage, pageReq);
+    pageRepository.save(originPage);
+}
 ```
 
 ### How JWT is generated:
@@ -1030,25 +1069,6 @@ if (jwtUtil.validateToken(jwt, eMail)) {
 }
 ```
 
-### How group membership is checked (isMember):
-```java
-// GroupService.java - checks if current user is a member of the group
-boolean isMember = group.getMembers().stream().anyMatch(
-    item -> item.getId().equals(currentUserId)
-);
-if (!isMember) {
-    throw new RuntimeException("GUVENLIK IHLALI:Uyesı olmadıgınız bır grubun ıcerıgını goremezsınız!");
-}
-```
-
-### How group membership is checked via repository:
-```java
-// GroupService.updatePageOfGroup() - checks using repository method
-if (groupRepository.existsByIdAndMembersId(groupId, userId)) {
-    // User is a member, proceed with update
-}
-```
-
 ### How password is updated directly in DB:
 ```java
 // UserRepository.java
@@ -1062,7 +1082,7 @@ void updatePasswordByEmail(@Param("eMail") String eMail, @Param("password") Stri
 // ChatService.java
 @Transactional
 public ChatResponse handleChatWithContext(String userMessage, List<Long> pageIds, Long conversationId) {
-    User u = getAuthanticatedUser();
+    User u = securityContextUtil.getAuthenticatedUser();
     Conversation conversation;
     if (conversationId != null) {
         conversation = conversationRepository.findByIdAndUserId(conversationId, u.getId())
@@ -1073,11 +1093,15 @@ public ChatResponse handleChatWithContext(String userMessage, List<Long> pageIds
         conversation = conversationRepository.save(conversation);
     }
 
+    List<Page> authorizedPages = new ArrayList<>();
     List<Map<String, Object>> contexts = new ArrayList<>();
     if (pageIds != null && !pageIds.isEmpty()) {
-        for (Long pageId : pageIds) {
+        for (Long pageId : new LinkedHashSet<>(pageIds)) {
+            if (pageId == null) continue;
             Page page = pageRepository.findByIdAndUserOrGroupMember(pageId, u.getId())
-                .orElseThrow(() -> new SecurityException("Not bulunamadı! Id: " + pageId));
+                .orElseThrow(() -> new SecurityException("Not bulunamadı veya yetkisiz erişim! Id: " + pageId));
+            authorizedPages.add(page);
+
             Map<String, Object> context = new HashMap<>();
             context.put("title", page.getTitle());
             context.put("content", page.getContent());
@@ -1091,6 +1115,7 @@ public ChatResponse handleChatWithContext(String userMessage, List<Long> pageIds
             contexts.add(context);
         }
     }
+    conversation.setPages(authorizedPages);
 
     // Load last 20 messages as history
     List<ChatMessage> history = chatMessageRepository
@@ -1105,26 +1130,33 @@ public ChatResponse handleChatWithContext(String userMessage, List<Long> pageIds
 
 ### How Gemini generates AI responses:
 ```java
-// GeminiServiceImpl.java - system prompt
+// GeminiServiceImpl.java
 String systemInstruction = """
     Sen NoteP uygulamasının akıllı asistanısın.
-    Sana kullanıcıya ait notların içerikleri ve bu notlara eklenmiş olan dosyaların internet adresleri (URL) sağlanacaktır.
-    ...
-    Her zaman nazik, net ve Türkçe yanıt ver.
+ Kullanıcıya uygun biçimde cevap ver
     """;
 
-// Creates system prompt + context
+List<Message> messages = new ArrayList<>();
 SystemPromptTemplate systemPromptTemplate = new SystemPromptTemplate(systemInstruction + "\nBağlam:\n" + contextBuilder.toString());
-Message systemMessage = systemPromptTemplate.createMessage();
+messages.add(systemPromptTemplate.createMessage());
 
-// Creates user message with optional media (images, PDFs from attachment URLs)
+if (history != null && !history.isEmpty()) {
+    for (ChatMessage chatMessage : history) {
+        if (chatMessage.getRole() == Role.USER) {
+            messages.add(new UserMessage(chatMessage.getContent()));
+        } else if (chatMessage.getRole() == Role.ASSISTANT) {
+            messages.add(new AssistantMessage(chatMessage.getContent()));
+        }
+    }
+}
+
 UserMessage userMediaMessage = new UserMessage(userMessage);
 if (!mediaList.isEmpty()) {
     userMediaMessage.getMedia().addAll(mediaList);
 }
+messages.add(userMediaMessage);
 
-// Calls Gemini
-Prompt prompt = new Prompt(List.of(systemMessage, userMediaMessage));
+Prompt prompt = new Prompt(messages);
 return chatModel.call(prompt).getResult().getOutput().getText();
 ```
 
@@ -1150,7 +1182,7 @@ Optional<Page> findByIdAndUserOrGroupMember(@Param("pageId") Long pageId, @Param
 - **Conversation messages:** JSON array of `ChatMessageResponse` objects (`id`, `role`, `content`, `createdDate`)
 
 ### Error Responses
-All errors follow this pattern (except Spring Security errors):
+All errors handled by `GlobalExceptionHandler` follow this JSON pattern (status can be `400`, `401`, `403`, `404`, or `500`; `@Valid` errors also include a `validationErrors` field map):
 ```json
 {
   "error": "Error message text",
@@ -1159,33 +1191,30 @@ All errors follow this pattern (except Spring Security errors):
 }
 ```
 
-### Common Error Messages (Turkish)
-- "Kullanıcı oluşturuldu." → User created successfully
-- "Kullanıcı güncelleme başarılı." → User update successful
-- "Not oluşturma başarılı." → Note created successfully
-- "Not başarıyla gruba dahil edildi." → Note successfully added to group
-- "Not gruptan cıkarıldı." → Note removed from group
-- "Silme işlemi başarılı." → Deletion successful
-- "Grup Olusturma Basarılı!" → Group creation successful
-- "Gruba Katılım Basarılı!" → Successfully joined group
-- "Ayrılma işlemi başarılı." → Left/quit group successfully
-- "This User Already Existed." → Duplicate user (English)
-- "Hatalı şifre ya da e-posta!" → Wrong password or email
-- "User not found" → User not found
-- "Grup ismi kullanılmış!" → Group name already taken
-- "Grup Bulunamadı!" → Group not found
-- "KULLANICI ZATEN GRUBA UYE!" → User already a member
-- "YANLIS SIFRE GIRDINIZ!" → Wrong password
-- "GÜVENLİK İHLALİ: Başkasına ait bir notu silemezsiniz!" → Security violation: cannot delete another user's note
-- "GUVENLIK IHLALI:Uyesı olmadıgınız bır grubun ıcerıgını goremezsınız!" → Security violation: cannot view non-member group content
-- "You are not member of this group!" → Not a group member
-- "You are not member" → Not a group member (short form)
-- "Page is not exist or You are not owner." → Page not found or not owned
-- "Page doesn't have a group" → Page not associated with any group
-- "This group doesn't exist!" → Group not found (by ID)
-- "Not bulunamadı!" → Page not found (ChatService)
-- "Geçersiz oturum veya yetkisiz erişim! ID: ..." → Invalid conversation or unauthorized access (ChatService)
-- "Oturum bulunamadı veya yetkisiz erişim!" → Conversation not found or unauthorized access (ChatService)
+### Common Messages (Turkish & English)
+- "Kullanıcı oluşturuldu." → User created successfully (200)
+- "Kullanıcı güncelleme başarılı." → User update successful (200)
+- "Not oluşturma başarılı." → Note created successfully (200)
+- "Not başarıyla gruba dahil edildi." → Note successfully added to group (200)
+- "Not gruptan cıkarıldı." → Note removed from group (200)
+- "Silme işlemi başarılı." → Deletion successful (200)
+- "Grup Olusturma Basarılı!" → Group creation successful (200)
+- "Gruba Katılım Basarılı!" → Successfully joined group (200)
+- "Ayrılma işlemi başarılı." → Left/quit group successfully (200)
+- "This User Already Existed." → Duplicate email on registration (400)
+- "Hatalı şifre ya da e-posta!" → Wrong password on login (400)
+- "User not found" → User not found (404)
+- "Grup ismi kullanılmış!" → Group name already taken (400)
+- "Grup Bulunamadı!" → Group not found (400)
+- "KULLANICI ZATEN GRUBA UYE!" → User already a member (400)
+- "YANLIS SIFRE GIRDINIZ!" → Wrong group password (400)
+- "Page doesn't have a group" → Page not associated with any group (400)
+- "Bu dosya belirtilen nota ait değil!" → Attachment does not belong to specified page (400)
+- "Access Denied" → Failed `@PreAuthorize` ownership or group membership check (403)
+- "User not authenticated!" → Missing or anonymous authentication context (403)
+- "Not bulunamadı veya yetkisiz erişim! Id: ..." → Page not found or unauthorized in ChatService (403)
+- "Geçersiz oturum veya yetkisiz erişim! ID: ..." → Invalid conversation or unauthorized access in ChatService (403)
+- "Oturum bulunamadı veya yetkisiz erişim!" → Conversation not found or unauthorized access in ChatService (403)
 
 ---
 
@@ -1193,34 +1222,44 @@ All errors follow this pattern (except Spring Security errors):
 
 ```properties
 spring.application.name=NoteP
+spring.config.import=optional:file:.env[.properties],optional:classpath:application-local.properties
+
+# 1. Database (Smart Switch: Render DB_URL → PostgreSQL, otherwise local MySQL)
 spring.datasource.url=${DB_URL:jdbc:mysql://localhost:3306/notep_db?createDatabaseIfNotExist=true}
 spring.datasource.username=${DB_USERNAME:root}
-spring.datasource.password=${DB_PASSWORD:mirza6445}
+spring.datasource.password=${DB_PASSWORD:}
 spring.datasource.driver-class-name=
+
+# 2. JPA / Hibernate
 spring.jpa.database-platform=${DB_DIALECT:org.hibernate.dialect.MySQLDialect}
 spring.jpa.hibernate.ddl-auto=update
 spring.jpa.show-sql=true
 spring.jpa.properties.hibernate.format_sql=true
+logging.level.org.hibernate.orm.queries=trace
+
+# 3. Server Port
 server.port=${PORT:8081}
-jwt.secretSTR=230316056S215M457R154Z262251962517m\u0131rza
+
+# 4. JWT & Logging
+jwt.secretSTR=${JWT_SECRET}
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 logging.level.org.springframework.web=DEBUG
 logging.level.org.springframework.security=DEBUG
 springdoc.enable-data-rest=false
 
-# Supabase Storage (S3 API)
-supabase.s3.endpoint=https://tkubibnxnxpggbfgknky.supabase.co/storage/v1/s3
-supabase.s3.region=eu-central-1
-supabase.s3.access-key=...
-supabase.s3.secret-key=...
-supabase.s3.bucket-name=notep-attachments
+# 5. Supabase Storage (S3 API)
+supabase.s3.endpoint=${Supabase_Storage_Endpoint}
+supabase.s3.region=${Supabase_Storage_Region:eu-central-1}
+supabase.s3.access-key=${Supabase_Storage_Access_Key}
+supabase.s3.secret-key=${Supabase_Storage_Secret_Key}
+supabase.s3.bucket-name=${Supabase_Storage_Bucket_Name:notep-attachments}
 
-# File Upload Limits
+# 6. File Upload Limits
 spring.servlet.multipart.max-file-size=10MB
 spring.servlet.multipart.max-request-size=15MB
 
-# Spring AI - Google Gemini Configuration
-spring.ai.google.genai.api-key=${GOOGLE_GENAI_API_KEY}
+# 7. Spring AI - Google Gemini Configuration
+spring.ai.google.genai.api-key=${GOOGLE_GENAI_API_KEY:}
 spring.ai.google.genai.chat.options.model=gemini-2.5-flash
 ```
 
@@ -1229,8 +1268,9 @@ spring.ai.google.genai.chat.options.model=gemini-2.5-flash
 ## 17. TO-DO LIST
 - [ ] Implement many-to-many relationship between Page and Group (a page should be able to belong to multiple groups)
 - [x] Fix duplicate variable names (name, email) in repository operations
-- [ ] When user profile info is updated, pages and group components belonging to that user should also be updated (currently can get "user not found with email" errors)
-- [ ] Security issue: If a user is a group member, they can modify any page by guessing the page ID, regardless of group association
+- [ ] When user profile info is updated, pages and group components belonging to that user should also be updated (currently only password update is allowed)
+- [x] Security issue: If a user is a group member, they can modify any page by guessing the page ID, regardless of group association *(Fixed via `@PreAuthorize` ownership + membership check and `findByIdAndGroupId`)*
+- *See [`PROJE_ANALIZ_VE_YAPILACAKLAR.md`](./PROJE_ANALIZ_VE_YAPILACAKLAR.md) and [`RAG_PLAN.md`](./RAG_PLAN.md) for the complete architectural roadmap.*
 
 ---
 
@@ -1239,16 +1279,21 @@ spring.ai.google.genai.chat.options.model=gemini-2.5-flash
 For a frontend developer building against this API:
 
 1. **Base URL (local):** `http://localhost:8081`
-2. **Always use `Content-Type: application/json` header**
+2. **Always use `Content-Type: application/json` header** (except multipart file uploads)
 3. **Login flow:** `POST /api/auth/login` → response is a **raw string** (the JWT), store it as-is
-4. **Auth header:** `Authorization: Bearer <token>` for all protected endpoints
+4. **Auth header:** `Authorization: Bearer <token>` for all protected endpoints (including `/api/auth/me` and `/api/auth/update`)
 5. **Login response is NOT JSON** - it's the token plain text. Parse accordingly.
 6. **Swagger UI:** Available at `/swagger-ui.html` for testing
-7. **CORS:** Enabled (`@CrossOrigin`) on all controllers
-8. **Error handling:** All business errors return HTTP 400 with JSON body containing `error`, `status`, `path`
-9. **Validation errors:** Returned as HTTP 400 (handled by Spring)
+7. **CORS:** Enabled (`@CrossOrigin`) on all controllers + Spring Security filter chain
+8. **Error handling:** All errors return `{ "error", "status", "path" }` JSON:
+   - `400` → Business rule violations (`RuntimeException`, `IllegalArgumentException`)
+   - `401` → Authentication failures (`AuthenticationException`)
+   - `403` → Unauthorized ownership/membership (`@PreAuthorize` `AccessDeniedException`, `SecurityException`)
+   - `404` → Missing entities (`ResourceNotFoundException`)
+   - `500` → Unexpected server errors
+9. **Validation errors:** Returned as HTTP `400` with `{ "error": "<summary>", "validationErrors": { "<field>": "<message>" }, "status": 400, "path": "..." }`
 10. **Join group flow:** `POST /api/groups/join` with body `{ "groupName": "...", "password": "..." }` (NOT `/join/{id}`)
-11. **AI Chat flow (new conversation):** `POST /api/chat` with body `{ "message": "...", "pageIds": [1, 2] }` (pageIds is optional) → response is `{ "conversationId": 1, "response": "..." }`. Store the `conversationId`.
+11. **AI Chat flow (new conversation):** `POST /api/chat` with body `{ "message": "...", "pageIds": [1, 2] }` (`pageIds` is optional) → response is `{ "conversationId": 1, "response": "..." }`. Store the `conversationId`.
 12. **AI Chat flow (continue conversation):** `POST /api/chat` with body `{ "message": "...", "pageIds": [1, 2], "conversationId": 1 }` → response is `{ "conversationId": 1, "response": "..." }`
 13. **Conversation management:** `GET /api/chat/conversations` (list all conversations), `GET /api/chat/conversations/{id}` (get message history), `DELETE /api/chat/conversations/{id}` (delete conversation). All require JWT and only the owner can access their conversations.
 14. **File uploads:** `POST /api/pages/{pageId}/attachments` with `Content-Type: multipart/form-data`, field name: `file`. Max 10MB per file, 15MB per request. Files stored in Supabase S3.

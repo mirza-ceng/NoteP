@@ -15,7 +15,7 @@ import com.example.demo.DTOs.UserUpdateRequest;
 import com.example.demo.DataAccess.UserRepository;
 import com.example.demo.Entities.User;
 import java.util.ArrayList;
-import org.springframework.data.rest.webmvc.ResourceNotFoundException;
+import com.example.demo.ExceptionHandling.ResourceNotFoundException;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;

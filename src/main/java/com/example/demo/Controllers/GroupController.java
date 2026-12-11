@@ -9,7 +9,6 @@ package com.example.demo.Controllers;
  * @author 2005m
  */
 import com.example.demo.Bussiness.GroupService;
-import com.example.demo.Bussiness.PageService;
 import com.example.demo.DTOs.GroupRequest;
 import com.example.demo.DTOs.GroupResponse;
 import com.example.demo.DTOs.JoinRequest;
@@ -29,7 +28,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -94,8 +92,6 @@ public class GroupController {
     //GROUP PAGE 
     @PutMapping("/{id}/pages/{pageId}")//groupid--pageid
     public ResponseEntity<Map<String, String>> updatePageOfGroup(@PathVariable Long id, @PathVariable Long pageId, @Valid @RequestBody PageRequest dto) {
-        /*!!! GUVENLIK SORUNU: Eger istegi atan kullanıcı grup uyesi ise  gruba bakılmaksızın 
-istedigi herhangi bir page in ıd sini tahmin ederek degiştirebiliyor*/
         groupService.updatePageOfGroup(id, pageId, dto);
         Map<String, String> response = new HashMap<>();
         response.put("message", "Update başarılı.");

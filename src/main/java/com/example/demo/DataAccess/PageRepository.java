@@ -5,6 +5,7 @@
 package com.example.demo.DataAccess;
 
 import com.example.demo.Entities.Page;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -32,4 +33,11 @@ public interface PageRepository extends JpaRepository<Page, Long> {
     @Query("SELECT p FROM Page p LEFT JOIN p.group g LEFT JOIN g.members m "
             + "WHERE p.id = :pageId AND (p.user.id = :userId OR m.id = :userId)")
     Optional<Page> findByIdAndUserOrGroupMember(@Param("pageId") Long pageId, @Param("userId") Long userId);
+
+    @Query("SELECT DISTINCT p FROM Page p "
+            + "LEFT JOIN FETCH p.attachments "
+            + "LEFT JOIN p.group g "
+            + "LEFT JOIN g.members m "
+            + "WHERE p.id IN :pageIds AND (p.user.id = :userId OR m.id = :userId)")
+    List<Page> findAllAuthorizedWithAttachments(@Param("pageIds") Collection<Long> pageIds, @Param("userId") Long userId);
 }
