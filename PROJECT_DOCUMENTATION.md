@@ -62,12 +62,13 @@ server.port=${PORT:8081}
 | `app_user`       | User   | Registered users         |
 | `page`           | Page   | Notes/pages              |
 | `app_group`      | Group  | Groups (password-protected) |
-| `group_members`  | (join) | Many-to-many: User ↔ Group |
+| `group_members`  | (join) | Many-to-many: Group ↔ User |
+| `group_pages`    | (join) | Many-to-many: Page ↔ Group (a page can be shared across multiple groups) |
 | `page_attachment`| Attachment | File attachments for pages |
 | `conversation`   | Conversation | AI chat sessions (multi-turn) |
 | `chat_message`   | ChatMessage | Individual chat messages (USER/ASSISTANT roles) |
 | `conversation_pages` | (join) | Many-to-many: Conversation ↔ Page |
-| `document_chunk` | *(JDBC / pgvector)* | Chunked note text + `vector(768)` embeddings with `user_id`/`group_id` tenant columns and HNSW index (PostgreSQL) |
+| `document_chunk` | *(JDBC / pgvector)* | Chunked note text + `vector(768)` embeddings with `user_id` + `group_pages`/`group_members` tenant filtering and HNSW index (PostgreSQL) |
 
 
 ### Column Mappings (Entity → Database)
@@ -1294,7 +1295,8 @@ notep.rag.combine-with-manual=${RAG_COMBINE_WITH_MANUAL:false}
 ---
 
 ## 17. TO-DO LIST
-- [ ] Implement many-to-many relationship between Page and Group (a page should be able to belong to multiple groups)
+- [x] Implement many-to-many relationship between Page and Group (`group_pages` join table, `PageResponse.groupIds`, `remove-from-group/{groupId}`)
+- [x] Add `Group.owner` (`owner_id`) and `User.conversations` cascade delete integrity
 - [x] Fix duplicate variable names (name, email) in repository operations
 - [ ] When user profile info is updated, pages and group components belonging to that user should also be updated (currently only password update is allowed)
 - [x] Security issue: If a user is a group member, they can modify any page by guessing the page ID, regardless of group association *(Fixed via `@PreAuthorize` ownership + membership check and `findByIdAndGroupId`)*

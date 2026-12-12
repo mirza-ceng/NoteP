@@ -1,29 +1,29 @@
-/*
- * Click nbfs://nbhost/SystemFileSystem/Templates/Licenses/license-default.txt to change this license
- * Click nbfs://nbhost/SystemFileSystem/Templates/Classes/Class.java to edit this template
- */
 package com.example.demo.DTOs;
 
-import com.example.demo.Entities.Page;
-import com.example.demo.Entities.User;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
- *
- * @author 2005m
+ * Outbound DTO for Group entities (includes owner metadata, members, and pages).
  */
 public class GroupResponse {
 
     private Long id;
     private String name;
-   private List<UserResponse> members;
-private List<PageResponse> pages;
-
+    private Long ownerId;
+    private String ownerName;
+    private List<UserResponse> members;
+    private List<PageResponse> pages;
 
     public GroupResponse(Long id, String name, List<UserResponse> members, List<PageResponse> pages) {
+        this(id, name, null, null, members, pages);
+    }
+
+    public GroupResponse(Long id, String name, Long ownerId, String ownerName,
+            List<UserResponse> members, List<PageResponse> pages) {
         this.id = id;
         this.name = name;
+        this.ownerId = ownerId;
+        this.ownerName = ownerName;
         this.members = members;
         this.pages = pages;
     }
@@ -44,6 +44,22 @@ private List<PageResponse> pages;
         this.name = name;
     }
 
+    public Long getOwnerId() {
+        return ownerId;
+    }
+
+    public void setOwnerId(Long ownerId) {
+        this.ownerId = ownerId;
+    }
+
+    public String getOwnerName() {
+        return ownerName;
+    }
+
+    public void setOwnerName(String ownerName) {
+        this.ownerName = ownerName;
+    }
+
     public List<UserResponse> getMembers() {
         return members;
     }
@@ -59,5 +75,4 @@ private List<PageResponse> pages;
     public void setPages(List<PageResponse> pages) {
         this.pages = pages;
     }
-
 }

@@ -10,8 +10,10 @@ import com.example.demo.DataAccess.ChatMessageRepository;
 import com.example.demo.DataAccess.ConversationRepository;
 import com.example.demo.DataAccess.PageRepository;
 import com.example.demo.Entities.Attachment;
+import com.example.demo.Entities.ChatMessage;
 import com.example.demo.Entities.Conversation;
 import com.example.demo.Entities.Page;
+import com.example.demo.Entities.Role;
 import com.example.demo.Entities.User;
 import com.example.demo.Rag.RagRetrievalService;
 import java.util.Arrays;
@@ -77,7 +79,7 @@ class ChatServiceTest {
                 .thenReturn(List.of(p1, p2));
         when(ragRetrievalService.retrieveRelevantChunks(eq(1L), eq("Özetle"), eq(Set.of(10L, 20L))))
                 .thenReturn(List.of(new RetrievedChunk(30L, "Grup Notu 3", 0, "Ek RAG bilgisi", 0.84)));
-        when(chatMessageRepository.findByConversationIdOrderByCreatedDateAsc(eq(42L), any()))
+        when(chatMessageRepository.findByConversationIdOrderByCreatedDateDescIdDesc(eq(42L), any()))
                 .thenReturn(Collections.emptyList());
         when(aiService.generateResponse(any(ChatContext.class)))
                 .thenReturn("İşte birleşik özet");
@@ -130,7 +132,7 @@ class ChatServiceTest {
         });
         when(ragRetrievalService.retrieveRelevantChunks(eq(1L), eq("Selam"), eq(Collections.emptySet())))
                 .thenReturn(Collections.emptyList());
-        when(chatMessageRepository.findByConversationIdOrderByCreatedDateAsc(eq(7L), any()))
+        when(chatMessageRepository.findByConversationIdOrderByCreatedDateDescIdDesc(eq(7L), any()))
                 .thenReturn(Collections.emptyList());
         when(aiService.generateResponse(any(ChatContext.class)))
                 .thenReturn("Merhaba!");
@@ -141,5 +143,31 @@ class ChatServiceTest {
         assertEquals("Merhaba!", response.response());
         verifyNoInteractions(pageRepository);
         verify(ragRetrievalService).retrieveRelevantChunks(eq(1L), eq("Selam"), eq(Collections.emptySet()));
+    }
+
+    @Test
+    void recentHistoryFetchedDescendingIsReversedToChronologicalOrderForAi() {
+        when(securityContextUtil.getAuthenticatedUser()).thenReturn(user);
+        Conversation conv = new Conversation(user, "Sohbet");
+        conv.setId(55L);
+        when(conversationRepository.findByIdAndUserId(55L, 1L)).thenReturn(java.util.Optional.of(conv));
+        when(ragRetrievalService.retrieveRelevantChunks(eq(1L), anyString(), anySet()))
+                .thenReturn(Collections.emptyList());
+
+        // Repository returns newest first (DESC): [msg2 (en yeni), msg1 (daha eski)]
+        ChatMessage older = new ChatMessage(Role.USER, "İlk mesaj", conv);
+        ChatMessage newer = new ChatMessage(Role.ASSISTANT, "Son cevap", conv);
+        when(chatMessageRepository.findByConversationIdOrderByCreatedDateDescIdDesc(eq(55L), any()))
+                .thenReturn(List.of(newer, older));
+        when(aiService.generateResponse(any(ChatContext.class))).thenReturn("Güncel yanıt");
+
+        chatService.handleChatWithContext("Bir önceki mesajım neydi?", null, 55L);
+
+        ArgumentCaptor<ChatContext> captor = ArgumentCaptor.forClass(ChatContext.class);
+        verify(aiService).generateResponse(captor.capture());
+        List<ChatMessage> sentHistory = captor.getValue().history();
+        assertEquals(2, sentHistory.size());
+        assertEquals("İlk mesaj", sentHistory.get(0).getContent());
+        assertEquals("Son cevap", sentHistory.get(1).getContent());
     }
 }

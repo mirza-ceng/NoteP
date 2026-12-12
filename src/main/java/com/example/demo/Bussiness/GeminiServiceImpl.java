@@ -55,6 +55,7 @@ public class GeminiServiceImpl implements IAiService {
             2. Bağlamda iki kaynak bulunabilir: "KULLANICININ SEÇTİĞİ NOTLAR" ve "OTOMATİK BULUNAN İLGİLİ NOT PARÇALARI (RAG)". Her ikisini de dikkate alarak doğru, kaynak not başlığıyla tutarlı yanıt üret.
             3. Ekli görsel veya PDF dosyaları sana multimodal medya olarak iletilmişse içeriklerini doğrudan analiz et.
             4. Bağlamda "[doğrudan okunamayan dosya biçimi]" olarak işaretlenmiş bir ek varsa içeriğini uydurma; dosya adını ve türünü belirterek içeriğin doğrudan okunamadığını dürüstçe açıkla.
+            5. Kullanıcı kendi notları, kişisel kayıtları veya geçmiş olayları hakkında soru soruyorsa ve sağlanan bağlamda bu bilgi yoksa ASLA uydurma; notlarında bu bilginin bulunamadığını dürüstçe söyle.
             """;
 
     private final ChatModel chatModel;

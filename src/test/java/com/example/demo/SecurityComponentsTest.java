@@ -48,9 +48,12 @@ class SecurityComponentsTest {
 
         when(pageRepository.existsByIdAndUserEMail(10L, "ali@test.com")).thenReturn(true);
         when(groupRepository.existsByIdAndMembersEMail(20L, "ali@test.com")).thenReturn(true);
+        when(groupRepository.existsByIdAndOwnerEMail(20L, "ali@test.com")).thenReturn(true);
 
         assertTrue(appSecurity.isPageOwner(10L, "ali@test.com"));
         assertTrue(appSecurity.isGroupMember(20L, "ali@test.com"));
+        assertTrue(appSecurity.isGroupOwner(20L, "ali@test.com"));
+        assertFalse(appSecurity.isGroupOwner(null, "ali@test.com"));
     }
 
     @Test

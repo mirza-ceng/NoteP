@@ -115,7 +115,7 @@ public class PageService {
     }
 
     /**
-     * Mevcut bir notu bir gruba dahil eder.
+     * Mevcut bir notu belirtilen gruba dahil eder (çoklu grup paylaşımını destekler).
      *
      * @param pageId Gruba eklenecek notun ID'si
      * @param groupId Hedef grubun ID'si
@@ -126,42 +126,43 @@ public class PageService {
         Page page = pageRepository.findById(pageId).orElseThrow(() -> new RuntimeException("Page not exist."));
         Group group = groupRepository.findById(groupId).orElseThrow(() -> new RuntimeException("Group  not found."));
 
-        Group oldGroup = page.getGroup();
-        if (oldGroup != null && (oldGroup.getId() == null || !oldGroup.getId().equals(group.getId()))) {
-            if (org.hibernate.Hibernate.isInitialized(oldGroup.getPages()) && oldGroup.getPages() != null) {
-                oldGroup.getPages().removeIf(p -> p == page || (p.getId() != null && p.getId().equals(page.getId())));
-            }
-        }
-
-        page.setGroup(group);
-
-        boolean alreadyInTarget = group.getPages().stream()
-                .anyMatch(p -> p == page || (p.getId() != null && p.getId().equals(page.getId())));
-        if (!alreadyInTarget) {
-            group.getPages().add(page);
-        }
+        page.addGroup(group);
         pageRepository.save(page);
-        groupRepository.save(group);
-        eventPublisher.publishEvent(new PageIndexEvent(page.getId(), PageIndexEvent.Action.GROUP_CHANGED));
 
     }
 
+    /**
+     * Notu yalnızca belirtilen gruptan çıkarır (diğer gruplardaki paylaşımı korunur).
+     */
+    @PreAuthorize("@appSecurity.isPageOwner(#pageId,authentication.name)")
+    @Transactional
+    public void removeFromGroup(Long pageId, Long groupId) {
+        Page page = pageRepository.findById(pageId).orElseThrow(() -> new RuntimeException("Page not exist"));
+        Group group = groupRepository.findById(groupId).orElseThrow(() -> new RuntimeException("Group not found."));
+
+        boolean inGroup = page.getGroups().stream()
+                .anyMatch(g -> g == group || (g.getId() != null && g.getId().equals(groupId)));
+        if (!inGroup) {
+            throw new RuntimeException("Page is not in the specified group");
+        }
+
+        page.removeGroup(group);
+        pageRepository.save(page);
+    }
+
+    /**
+     * Notu bağlı olduğu tüm gruplardan çıkarır (geriye dönük uyumlu uç nokta).
+     */
     @PreAuthorize("@appSecurity.isPageOwner(#pageId,authentication.name)")
     @Transactional
     public void removeFromGroup(Long pageId) {
 
         Page page = pageRepository.findById(pageId).orElseThrow(() -> new RuntimeException("Page not exist"));
-        Group group = page.getGroup();
-        if (group == null) {
+        if (page.getGroups() == null || page.getGroups().isEmpty()) {
             throw new RuntimeException("Page doesn't have a group");
         }
-        page.setGroup(null);
-        if (org.hibernate.Hibernate.isInitialized(group.getPages()) && group.getPages() != null) {
-            group.getPages().removeIf(p -> p == page || (p.getId() != null && p.getId().equals(page.getId())));
-        }
+        page.clearGroups();
         pageRepository.save(page);
-        groupRepository.save(group);
-        eventPublisher.publishEvent(new PageIndexEvent(page.getId(), PageIndexEvent.Action.GROUP_CHANGED));
     }
 
     @PreAuthorize("@appSecurity.isPageOwner(#pageId,authentication.name)")

@@ -1,35 +1,30 @@
-/*
- * Click nbfs://nbhost/SystemFileSystem/Templates/Licenses/license-default.txt to change this license
- * Click nbfs://nbhost/SystemFileSystem/Templates/Classes/Class.java to edit this template
- */
 package com.example.demo.DTOs;
 
-import com.example.demo.Entities.Attachment;
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
- *
- * @author 2005m
+ * Outbound DTO for Page entities (includes all associated groupIds and attachments).
  */
-public class PageResponse { //used for both request and response!
+public class PageResponse {
 
     private Long id;
     private String title;
     private String content;
-    private Long groupId;
-    private Long ownerId;     // Teknik işlemler için 
+    private List<Long> groupIds;
+    private Long ownerId;
     private String ownerName;
     private List<AttachmentResponse> attachments;
 
-    public PageResponse(Long id, String title, String content, Long groupId, Long ownerId, String ownerName,List<AttachmentResponse> attachments) {
+    public PageResponse(Long id, String title, String content, List<Long> groupIds,
+            Long ownerId, String ownerName, List<AttachmentResponse> attachments) {
         this.id = id;
         this.title = title;
         this.content = content;
-        this.groupId = groupId;
+        this.groupIds = groupIds != null ? groupIds : Collections.emptyList();
         this.ownerId = ownerId;
         this.ownerName = ownerName;
-        this.attachments=attachments;
+        this.attachments = attachments != null ? attachments : Collections.emptyList();
     }
 
     public List<AttachmentResponse> getAttachments() {
@@ -64,12 +59,12 @@ public class PageResponse { //used for both request and response!
         this.content = content;
     }
 
-    public Long getGroupId() {
-        return groupId;
+    public List<Long> getGroupIds() {
+        return groupIds;
     }
 
-    public void setGroupId(Long groupId) {
-        this.groupId = groupId;
+    public void setGroupIds(List<Long> groupIds) {
+        this.groupIds = groupIds;
     }
 
     public Long getOwnerId() {
@@ -87,5 +82,4 @@ public class PageResponse { //used for both request and response!
     public void setOwnerName(String ownerName) {
         this.ownerName = ownerName;
     }
-
 }

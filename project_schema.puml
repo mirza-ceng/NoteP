@@ -9,6 +9,7 @@ package "Entities" {
         - password: String
         - pages: List<Page>
         - groups: List<Group>
+        - conversations: List<Conversation>
     }
 
     class Page {
@@ -18,8 +19,11 @@ package "Entities" {
         - createdDate: LocalDateTime
         - lastUpdateDate: LocalDateTime
         - user: User
-        - group: Group
+        - groups: List<Group>
         - attachments: List<Attachment>
+        + addGroup(group: Group)
+        + removeGroup(group: Group)
+        + clearGroups()
         + addAttachment(attachment: Attachment)
         + removeAttachment(attachment: Attachment)
     }
@@ -38,6 +42,7 @@ package "Entities" {
         - id: Long
         - name: String
         - password: String
+        - owner: User
         - members: List<User>
         - pages: List<Page>
     }
@@ -232,9 +237,10 @@ package "DTOs" {
         - id: Long
         - title: String
         - content: String
-        - groupId: Long
+        - groupIds: List<Long>
         - ownerId: Long
         - ownerName: String
+        - attachments: List<AttachmentResponse>
     }
 
     interface IMapper<Response, Entity> {
@@ -263,6 +269,8 @@ package "DTOs" {
     class GroupResponse {
         - id: Long
         - name: String
+        - ownerId: Long
+        - ownerName: String
         - members: List<UserResponse>
         - pages: List<PageResponse>
     }

@@ -70,7 +70,7 @@ class RagModuleTest {
     }
 
     @Test
-    void indexingServiceEmbedsAndStoresOwnerAndGroupMetadata() {
+    void indexingServiceEmbedsAndStoresOwnerMetadata() {
         RagProperties props = new RagProperties();
         TextChunker chunker = new TextChunker(props);
         RagIndexingService indexingService = new RagIndexingService(
@@ -81,44 +81,17 @@ class RagModuleTest {
 
         User owner = new User("Ali", "Yilmaz", "ali@test.com", "pw");
         owner.setId(5L);
-        Group group = new Group("Backend", "gpw");
-        group.setId(12L);
         Page page = new Page("Veritabanı Notu", "İndeksleme testi içeriği");
         page.setId(100L);
         page.setUser(owner);
-        page.setGroup(group);
 
-        when(pageRepository.findByIdWithOwnerAndGroup(100L)).thenReturn(Optional.of(page));
+        when(pageRepository.findByIdWithOwner(100L)).thenReturn(Optional.of(page));
         when(embeddingModel.embed(anyList())).thenReturn(List.of(new float[]{0.1f, 0.2f}));
 
         indexingService.handlePageIndexEvent(new PageIndexEvent(100L, PageIndexEvent.Action.UPSERT));
 
         verify(chunkRepository).replaceChunksForPage(
-                eq(100L), eq(5L), eq(12L), anyList(), anyList());
-    }
-
-    @Test
-    void groupChangeUpdatesMetadataWithoutReEmbeddingWhenChunksExist() {
-        RagProperties props = new RagProperties();
-        RagIndexingService indexingService = new RagIndexingService(
-                schemaInitializer, new TextChunker(props), pageRepository, chunkRepository, embeddingModelProvider);
-
-        when(schemaInitializer.isVectorStoreReady()).thenReturn(true);
-
-        User owner = new User("Ali", "Yilmaz", "ali@test.com", "pw");
-        owner.setId(5L);
-        Page page = new Page("Not", "İçerik");
-        page.setId(100L);
-        page.setUser(owner);
-        page.setGroup(null); // Removed from group
-
-        when(pageRepository.findByIdWithOwnerAndGroup(100L)).thenReturn(Optional.of(page));
-        when(chunkRepository.updateGroupForPage(100L, null)).thenReturn(2);
-
-        indexingService.handlePageIndexEvent(new PageIndexEvent(100L, PageIndexEvent.Action.GROUP_CHANGED));
-
-        verify(chunkRepository).updateGroupForPage(100L, null);
-        verifyNoInteractions(embeddingModelProvider);
+                eq(100L), eq(5L), anyList(), anyList());
     }
 
     @Test

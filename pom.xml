@@ -89,10 +89,15 @@
             <version>${springdoc-openapi.version}</version>
         </dependency>
 
-        <!-- ===== SPRING AI (Google GenAI) ===== -->
+        <!-- ===== SPRING AI (Google GenAI Chat + Embedding) ===== -->
         <dependency>
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-starter-model-google-genai</artifactId>
+            <version>${spring-ai.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-google-genai-embedding</artifactId>
             <version>${spring-ai.version}</version>
         </dependency>
 

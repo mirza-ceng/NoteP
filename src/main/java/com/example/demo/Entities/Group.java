@@ -24,6 +24,10 @@ public class Group {
     private String name;
     @Column(name = "password", nullable = false)
     private String password;
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "owner_id")
+    private User owner;
+
     @ManyToMany
     @JoinTable(name = "group_members",
             joinColumns = @JoinColumn(name = "group_id"),
@@ -31,14 +35,14 @@ public class Group {
     )
     private List<User> members = new ArrayList<User>();
     
-    @OneToMany(mappedBy = "group", cascade = {CascadeType.PERSIST, CascadeType.MERGE})
+    @ManyToMany(mappedBy = "groups")
     private List<Page> pages = new ArrayList<>();
 
     @PreRemove
     private void detachPagesBeforeRemove() {
         if (pages != null) {
-            for (Page page : pages) {
-                page.setGroup(null);
+            for (Page page : new ArrayList<>(pages)) {
+                page.removeGroup(this);
             }
         }
     }
@@ -49,6 +53,14 @@ public class Group {
     }
 
     public Group() {
+    }
+
+    public User getOwner() {
+        return owner;
+    }
+
+    public void setOwner(User owner) {
+        this.owner = owner;
     }
 
     public List<Page> getPages() {

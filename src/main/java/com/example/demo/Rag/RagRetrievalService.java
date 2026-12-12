@@ -52,7 +52,7 @@ public class RagRetrievalService {
 
         EmbeddingModel embeddingModel = embeddingModelProvider.getIfAvailable();
         if (embeddingModel == null) {
-            log.debug("EmbeddingModel mevcut değil; RAG geri getirme (retrieval) atlandı.");
+            log.warn("EmbeddingModel bean bulunamadı; RAG geri getirme (retrieval) çalışmıyor! (spring-ai embedding starter/api-key kontrol edin)");
             return Collections.emptyList();
         }
 

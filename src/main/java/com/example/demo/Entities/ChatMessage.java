@@ -22,7 +22,6 @@ public class ChatMessage {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private Role role;
-    @Lob
     @Column(nullable = false, columnDefinition = "TEXT")
     private String content;
     @CreationTimestamp

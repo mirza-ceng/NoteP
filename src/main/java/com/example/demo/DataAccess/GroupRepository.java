@@ -23,4 +23,6 @@ public interface GroupRepository extends JpaRepository<Group, Long> {
     boolean existsByIdAndMembersId(Long groupId, Long userId);
 
     boolean existsByIdAndMembersEMail(Long id, String eMail);
+
+    boolean existsByIdAndOwnerEMail(Long id, String eMail);
 }

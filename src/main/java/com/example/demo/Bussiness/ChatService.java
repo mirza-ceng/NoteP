@@ -120,8 +120,11 @@ public class ChatService {
                 uniquePageIds
         );
 
-        List<ChatMessage> history = chatMessageRepository.findByConversationIdOrderByCreatedDateAsc(
+        // En son 20 mesajı çekip kronolojik sıraya (eskiden yeniye) çevir
+        List<ChatMessage> recentDesc = chatMessageRepository.findByConversationIdOrderByCreatedDateDescIdDesc(
                 conversation.getId(), PageRequest.of(0, 20));
+        List<ChatMessage> history = new ArrayList<>(recentDesc);
+        java.util.Collections.reverse(history);
 
         ChatContext chatContext = new ChatContext(userMessage, selectedNotes, retrievedChunks, history);
         String aiResponse = aiService.generateResponse(chatContext);
@@ -147,7 +150,7 @@ public class ChatService {
             throw new SecurityException("Oturum bulunamadı veya yetkisiz erişim!");
         }
 
-        return chatMessageRepository.findByConversationIdOrderByCreatedDateAsc(conversationId)
+        return chatMessageRepository.findByConversationIdOrderByCreatedDateAscIdAsc(conversationId)
                 .stream()
                 .map(m -> new ChatMessageResponse(m.getId(), m.getRole(), m.getContent(), m.getCreatedDate()))
                 .toList();

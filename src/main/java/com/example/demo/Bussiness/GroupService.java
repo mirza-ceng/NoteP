@@ -79,7 +79,9 @@ public class GroupService {
             newGroup.setMembers(new ArrayList<User>());
         }
 
-        newGroup.getMembers().add(securityContextUtil.getAuthenticatedUser());
+        User creator = securityContextUtil.getAuthenticatedUser();
+        newGroup.setOwner(creator);
+        newGroup.getMembers().add(creator);
         groupRepository.save(newGroup);
 
     }
@@ -97,12 +99,7 @@ public class GroupService {
     @Transactional(readOnly = true)
     public GroupResponse getGroupById(Long groupId) {
         Group group = groupRepository.findById(groupId).orElseThrow(() -> new RuntimeException("Grup Bulunamadı!"));
-        GroupResponse groupResponse = new GroupResponse(group.getId(),
-                group.getName(),
-                userMapper.toResponseList(group.getMembers()),
-                pageMapper.toResponseList(group.getPages())
-        );
-        return groupResponse;
+        return groupMapper.toResponse(group);
     }
 
     @Transactional
@@ -142,7 +139,7 @@ public class GroupService {
     @PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name)")
     @Transactional(readOnly = true)
     public List<PageResponse> getPages(Long groupId) {
-        List<Page> pages = pageRepository.findByGroupId(groupId);
+        List<Page> pages = pageRepository.findByGroupsId(groupId);
         return pages.stream().map(pageMapper::toResponse).collect(Collectors.toList());
     }
 
@@ -150,7 +147,7 @@ public class GroupService {
     @Transactional
     public void updatePageOfGroup(Long groupId, Long pageId, PageRequest pageReq) {
 
-        Page originPage = pageRepository.findByIdAndGroupId(pageId, groupId).orElseThrow(
+        Page originPage = pageRepository.findByIdAndGroupsId(pageId, groupId).orElseThrow(
                 () -> new ResourceNotFoundException("Page not found!       "));
 
         pageMapper.updateEntityWithResponse(originPage, pageReq);

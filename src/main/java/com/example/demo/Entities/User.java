@@ -32,10 +32,14 @@ public class User {
     @Column(name = "password", nullable = false)
     private String password;
 
-    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL,orphanRemoval = true)
+    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Page> pages = new ArrayList<Page>();
-@ManyToMany(mappedBy = "members")
-    private List<Group> groups=new ArrayList<>();
+
+    @ManyToMany(mappedBy = "members")
+    private List<Group> groups = new ArrayList<>();
+
+    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<Conversation> conversations = new ArrayList<>();
 
     public User(String name, String surName, String eMail, String password) {
         this.name = name;
@@ -45,6 +49,14 @@ public class User {
     }
 
     public User() {
+    }
+
+    public List<Conversation> getConversations() {
+        return conversations;
+    }
+
+    public void setConversations(List<Conversation> conversations) {
+        this.conversations = conversations;
     }
 
     

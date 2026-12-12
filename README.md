@@ -184,8 +184,9 @@ Diğer tüm uç noktalar (`/api/auth/me` ve `/api/auth/update` dahil) `Authoriza
 | GET | `/api/pages/my-list` | Giriş yapan kullanıcının notlarını listeleme |
 | PUT | `/api/pages/{id}` | Not güncelleme (yalnızca sahibi) |
 | DELETE | `/api/pages/{id}` | Not ve ekli S3 dosyalarını silme (yalnızca sahibi) |
-| PUT | `/api/pages/{pageId}/add-to-group/{groupId}` | Notu gruba ekleme (sahip + grup üyesi) |
-| PUT | `/api/pages/{pageId}/remove-from-group` | Notu gruptan çıkarma (yalnızca sahibi) |
+| PUT | `/api/pages/{pageId}/add-to-group/{groupId}` | Notu gruba ekleme / paylaşma (çoklu grup destekli; sahip + grup üyesi) |
+| PUT | `/api/pages/{pageId}/remove-from-group/{groupId}` | Notu yalnızca belirtilen gruptan çıkarma (yalnızca sahibi) |
+| PUT | `/api/pages/{pageId}/remove-from-group` | Notu bağlı olduğu tüm gruplardan çıkarma (yalnızca sahibi) |
 | POST | `/api/pages/{pageId}/attachments` | Nota dosya yükleme (`multipart/form-data`, `file`) |
 | DELETE | `/api/pages/{pageId}/attachments/{attachmentId}` | Nottan dosya silme (DB + Supabase S3) |
 

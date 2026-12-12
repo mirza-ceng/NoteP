@@ -3,7 +3,6 @@ package com.example.demo.Rag;
 import com.example.demo.DTOs.RetrievedChunk;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
-import java.sql.Types;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -16,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * JDBC repository for pgvector operations on document_chunk, enforcing strict
- * user_id / group_members multi-tenant filtering on every retrieval query.
+ * multi-tenant filtering (owner user_id OR membership via group_pages + group_members).
  */
 @Repository
 public class DocumentChunkRepository {
@@ -30,7 +29,7 @@ public class DocumentChunkRepository {
     }
 
     @Transactional
-    public void replaceChunksForPage(Long pageId, Long userId, Long groupId,
+    public void replaceChunksForPage(Long pageId, Long userId,
             List<String> chunkContents, List<float[]> embeddings) {
         deleteByPageId(pageId);
 
@@ -42,8 +41,8 @@ public class DocumentChunkRepository {
         }
 
         String insertSql = """
-                INSERT INTO document_chunk (page_id, user_id, group_id, chunk_index, content, embedding)
-                VALUES (?, ?, ?, ?, ?, CAST(? AS vector))
+                INSERT INTO document_chunk (page_id, user_id, chunk_index, content, embedding)
+                VALUES (?, ?, ?, ?, CAST(? AS vector))
                 """;
 
         jdbcTemplate.batchUpdate(insertSql, new BatchPreparedStatementSetter() {
@@ -51,14 +50,9 @@ public class DocumentChunkRepository {
             public void setValues(PreparedStatement ps, int i) throws SQLException {
                 ps.setLong(1, pageId);
                 ps.setLong(2, userId);
-                if (groupId != null) {
-                    ps.setLong(3, groupId);
-                } else {
-                    ps.setNull(3, Types.BIGINT);
-                }
-                ps.setInt(4, i);
-                ps.setString(5, chunkContents.get(i));
-                ps.setString(6, toVectorLiteral(embeddings.get(i)));
+                ps.setInt(3, i);
+                ps.setString(4, chunkContents.get(i));
+                ps.setString(5, toVectorLiteral(embeddings.get(i)));
             }
 
             @Override
@@ -66,16 +60,6 @@ public class DocumentChunkRepository {
                 return chunkContents.size();
             }
         });
-    }
-
-    @Transactional
-    public int updateGroupForPage(Long pageId, Long groupId) {
-        MapSqlParameterSource params = new MapSqlParameterSource()
-                .addValue("pageId", pageId)
-                .addValue("groupId", groupId, Types.BIGINT);
-        return namedJdbc.update(
-                "UPDATE document_chunk SET group_id = :groupId WHERE page_id = :pageId",
-                params);
     }
 
     @Transactional
@@ -119,14 +103,12 @@ public class DocumentChunkRepository {
                 JOIN page p ON p.page_id = dc.page_id
                 WHERE (
                         dc.user_id = :userId
-                        OR (
-                            dc.group_id IS NOT NULL
-                            AND EXISTS (
-                                SELECT 1
-                                FROM group_members gm
-                                WHERE gm.group_id = dc.group_id
-                                  AND gm.user_id = :userId
-                            )
+                        OR EXISTS (
+                            SELECT 1
+                            FROM group_pages gp
+                            JOIN group_members gm ON gm.group_id = gp.group_id
+                            WHERE gp.page_id = dc.page_id
+                              AND gm.user_id = :userId
                         )
                       )
                   AND dc.page_id NOT IN (:excludedPageIds)

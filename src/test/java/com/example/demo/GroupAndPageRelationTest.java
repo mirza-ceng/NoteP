@@ -6,8 +6,11 @@ import com.example.demo.Bussiness.IStorageService;
 import com.example.demo.Bussiness.PageService;
 import com.example.demo.DTOs.AttachmentMapper;
 import com.example.demo.DTOs.GroupMapper;
+import com.example.demo.DTOs.GroupRequest;
+import com.example.demo.DTOs.GroupResponse;
 import com.example.demo.DTOs.JoinRequest;
 import com.example.demo.DTOs.PageMapper;
+import com.example.demo.DTOs.PageResponse;
 import com.example.demo.DTOs.UserMapper;
 import com.example.demo.DataAccess.AttachmentRepository;
 import com.example.demo.DataAccess.GroupRepository;
@@ -15,9 +18,11 @@ import com.example.demo.DataAccess.PageRepository;
 import com.example.demo.Entities.Group;
 import com.example.demo.Entities.Page;
 import com.example.demo.Entities.User;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -41,6 +46,41 @@ class GroupAndPageRelationTest {
     private SecurityContextUtil securityContextUtil;
     @Mock
     private ApplicationEventPublisher eventPublisher;
+
+    @Test
+    void createGroupAssignsCreatorAsOwnerAndMember() {
+        BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+        UserMapper userMapper = new UserMapper();
+        AttachmentMapper attachmentMapper = new AttachmentMapper();
+        PageMapper pageMapper = new PageMapper(attachmentMapper);
+        GroupMapper groupMapper = new GroupMapper(pageMapper, userMapper);
+
+        GroupService groupService = new GroupService(
+                groupRepository, encoder, pageRepository, userMapper, pageMapper,
+                groupMapper, securityContextUtil, eventPublisher);
+
+        User creator = new User("Mirza", "German", "mirza@test.com", "pw");
+        creator.setId(9L);
+
+        when(groupRepository.findByName("ProjeEkibi")).thenReturn(Optional.empty());
+        when(securityContextUtil.getAuthenticatedUser()).thenReturn(creator);
+
+        GroupRequest req = new GroupRequest("ProjeEkibi", "123456");
+
+        groupService.createGroup(req);
+
+        ArgumentCaptor<Group> captor = ArgumentCaptor.forClass(Group.class);
+        verify(groupRepository).save(captor.capture());
+        Group saved = captor.getValue();
+        saved.setId(77L);
+
+        assertEquals(creator, saved.getOwner(), "Grubu oluşturan kullanıcı owner olarak atanmalı");
+        assertEquals(1, saved.getMembers().size());
+
+        GroupResponse dto = groupMapper.toResponse(saved);
+        assertEquals(9L, dto.getOwnerId());
+        assertEquals("Mirza", dto.getOwnerName());
+    }
 
     @Test
     void joinAndLeaveGroupPersistSafelyByUserId() {
@@ -77,30 +117,43 @@ class GroupAndPageRelationTest {
     }
 
     @Test
-    void addToGroupDetachesPageFromPreviousGroupCollection() {
+    void pageCanBelongToMultipleGroupsSimultaneouslyAndBeRemovedSelectively() {
         AttachmentMapper attachmentMapper = new AttachmentMapper();
         PageMapper pageMapper = new PageMapper(attachmentMapper);
         PageService pageService = new PageService(
                 pageRepository, securityContextUtil, pageMapper, groupRepository,
                 storageService, attachmentMapper, attachmentRepository, eventPublisher);
 
-        Group oldGroup = new Group("EskiGrup", "pw");
-        oldGroup.setId(1L);
-        Group newGroup = new Group("YeniGrup", "pw");
-        newGroup.setId(2L);
+        User owner = new User("Ali", "Yilmaz", "ali@test.com", "pw");
+        owner.setId(1L);
 
-        Page page = new Page("Not", "İçerik");
+        Group groupA = new Group("SinifGrubu", "pw");
+        groupA.setId(10L);
+        Group groupB = new Group("ProjeGrubu", "pw");
+        groupB.setId(20L);
+
+        Page page = new Page("Ortak Not", "İçerik");
         page.setId(50L);
-        page.setGroup(oldGroup);
-        oldGroup.getPages().add(page);
+        page.setUser(owner);
 
         when(pageRepository.findById(50L)).thenReturn(Optional.of(page));
-        when(groupRepository.findById(2L)).thenReturn(Optional.of(newGroup));
+        when(groupRepository.findById(10L)).thenReturn(Optional.of(groupA));
+        when(groupRepository.findById(20L)).thenReturn(Optional.of(groupB));
 
-        pageService.addToGroup(50L, 2L);
+        pageService.addToGroup(50L, 10L);
+        pageService.addToGroup(50L, 20L);
 
-        assertEquals(newGroup, page.getGroup());
-        assertTrue(oldGroup.getPages().isEmpty(), "Not eski grubun pages listesinden çıkarılmalı");
-        assertEquals(1, newGroup.getPages().size(), "Not yeni grubun pages listesine eklenmeli");
+        assertEquals(2, page.getGroups().size(), "Bir not aynı anda birden fazla gruba ait olabilmeli");
+        PageResponse mapped = pageMapper.toResponse(page);
+        assertEquals(List.of(10L, 20L), mapped.getGroupIds());
+
+        // Remove only from groupA (10L); groupB (20L) must remain
+        pageService.removeFromGroup(50L, 10L);
+        assertEquals(1, page.getGroups().size());
+        assertEquals(20L, page.getGroups().get(0).getId());
+
+        // Remove from all remaining groups
+        pageService.removeFromGroup(50L);
+        assertTrue(page.getGroups().isEmpty());
     }
 }

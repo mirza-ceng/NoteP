@@ -83,11 +83,19 @@ public class PageController {
 
     }
 
+    @PutMapping("/{pageId}/remove-from-group/{groupId}")
+    public ResponseEntity<Map<String, String>> removeFromSpecificGroup(@PathVariable Long pageId, @PathVariable Long groupId) {
+        pageService.removeFromGroup(pageId, groupId);
+        Map<String, String> response = new HashMap<>();
+        response.put("message", "Not belirtilen gruptan çıkarıldı.");
+        return ResponseEntity.ok(response);
+    }
+
     @PutMapping("/{pageId}/remove-from-group")
     public ResponseEntity<Map<String, String>> removeFromGroup(@PathVariable Long pageId) {
         pageService.removeFromGroup(pageId);
         Map<String, String> response = new HashMap<>();
-        response.put("message", "Not gruptan cıkarıldı.");
+        response.put("message", "Not tüm gruplardan çıkarıldı.");
         return ResponseEntity.ok(response);
     }
     //File 

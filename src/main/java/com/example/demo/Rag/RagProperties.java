@@ -24,7 +24,7 @@ public class RagProperties {
     private int topK = 5;
 
     /** Minimum cosine similarity score (0.0 - 1.0) required to include a chunk. */
-    private double similarityThreshold = 0.55;
+    private double similarityThreshold = 0.45;
 
     /** Whether to backfill existing unindexed pages automatically on startup. */
     private boolean backfillOnStartup = true;

@@ -5,6 +5,7 @@
 package com.example.demo.DTOs;
 
 import com.example.demo.Entities.Group;
+import com.example.demo.Entities.User;
 import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -27,9 +28,15 @@ public class GroupMapper implements IMapper<GroupResponse, Group> {
 
     @Override
     public GroupResponse toResponse(Group group) {
+        User owner = group.getOwner();
+        Long ownerId = (owner != null) ? owner.getId() : null;
+        String ownerName = (owner != null) ? owner.getName() : null;
 
-        return new GroupResponse(group.getId(),
+        return new GroupResponse(
+                group.getId(),
                 group.getName(),
+                ownerId,
+                ownerName,
                 userMapper.toResponseList(group.getMembers()),
                 pageMapper.toResponseList(group.getPages())
         );

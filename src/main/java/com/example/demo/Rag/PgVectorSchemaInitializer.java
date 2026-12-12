@@ -75,7 +75,6 @@ public class PgVectorSchemaInitializer {
                         id BIGSERIAL PRIMARY KEY,
                         page_id BIGINT NOT NULL REFERENCES page(page_id) ON DELETE CASCADE,
                         user_id BIGINT NOT NULL,
-                        group_id BIGINT NULL,
                         chunk_index INT NOT NULL,
                         content TEXT NOT NULL,
                         embedding vector(%d) NOT NULL,
@@ -83,9 +82,9 @@ public class PgVectorSchemaInitializer {
                     )
                     """.formatted(dim));
 
+            jdbcTemplate.execute("ALTER TABLE document_chunk DROP COLUMN IF EXISTS group_id");
             jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_doc_chunk_page_id ON document_chunk(page_id)");
             jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_doc_chunk_user_id ON document_chunk(user_id)");
-            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_doc_chunk_group_id ON document_chunk(group_id)");
             jdbcTemplate.execute(
                     "CREATE INDEX IF NOT EXISTS idx_doc_chunk_embedding_hnsw ON document_chunk USING hnsw (embedding vector_cosine_ops)");
 

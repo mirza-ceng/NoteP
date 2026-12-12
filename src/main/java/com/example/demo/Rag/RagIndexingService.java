@@ -16,7 +16,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
  * Asynchronous RAG ingestion service that chunks and embeds Page contents
- * into pgvector whenever pages are created, updated, grouped, or deleted.
+ * into pgvector whenever pages are created, updated, or deleted.
  */
 @Service
 public class RagIndexingService {
@@ -52,7 +52,6 @@ public class RagIndexingService {
         try {
             switch (event.action()) {
                 case DELETE -> chunkRepository.deleteByPageId(event.pageId());
-                case GROUP_CHANGED -> syncGroupChange(event.pageId());
                 case UPSERT -> indexPage(event.pageId());
             }
         } catch (Exception ex) {
@@ -101,7 +100,7 @@ public class RagIndexingService {
             return false;
         }
 
-        Optional<Page> pageOpt = pageRepository.findByIdWithOwnerAndGroup(pageId);
+        Optional<Page> pageOpt = pageRepository.findByIdWithOwner(pageId);
         if (pageOpt.isEmpty()) {
             chunkRepository.deleteByPageId(pageId);
             return false;
@@ -116,25 +115,9 @@ public class RagIndexingService {
 
         List<float[]> embeddings = embeddingModel.embed(chunks);
         Long ownerId = page.getUser().getId();
-        Long groupId = page.getGroup() != null ? page.getGroup().getId() : null;
 
-        chunkRepository.replaceChunksForPage(pageId, ownerId, groupId, chunks, embeddings);
+        chunkRepository.replaceChunksForPage(pageId, ownerId, chunks, embeddings);
         log.debug("Not RAG indeksine kaydedildi (pageId={}, chunkSayısı={}).", pageId, chunks.size());
         return true;
-    }
-
-    private void syncGroupChange(Long pageId) {
-        Optional<Page> pageOpt = pageRepository.findByIdWithOwnerAndGroup(pageId);
-        if (pageOpt.isEmpty()) {
-            chunkRepository.deleteByPageId(pageId);
-            return;
-        }
-        Page page = pageOpt.get();
-        Long groupId = page.getGroup() != null ? page.getGroup().getId() : null;
-        int updatedRows = chunkRepository.updateGroupForPage(pageId, groupId);
-        if (updatedRows == 0) {
-            // Page had no chunks yet; perform full indexing
-            indexPage(pageId);
-        }
     }
 }

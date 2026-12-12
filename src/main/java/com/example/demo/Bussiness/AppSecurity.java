@@ -37,4 +37,11 @@ public class AppSecurity {
         return groupRepository.existsByIdAndMembersEMail(groupId, userEMail);
     }
 
+    public boolean isGroupOwner(Long groupId, String userEMail) {
+        if (groupId == null || userEMail == null) {
+            return false;
+        }
+        return groupRepository.existsByIdAndOwnerEMail(groupId, userEMail);
+    }
+
 }
