@@ -9,6 +9,7 @@ package com.example.demo.Controllers;
  * @author 2005m
  */
 import com.example.demo.Bussiness.GroupService;
+import com.example.demo.DTOs.GroupPasswordUpdateRequest;
 import com.example.demo.DTOs.GroupRequest;
 import com.example.demo.DTOs.GroupResponse;
 import com.example.demo.DTOs.JoinRequest;
@@ -69,6 +70,16 @@ public class GroupController {
         response.put("message", "Ayrılma işlemi başarılı.");
         return ResponseEntity.ok(response);
 
+    }
+
+    @PutMapping("/{id}/password")
+    public ResponseEntity<Map<String, String>> updateGroupPassword(
+            @PathVariable Long id,
+            @Valid @RequestBody GroupPasswordUpdateRequest req) {
+        groupService.updateGroupPassword(id, req);
+        Map<String, String> response = new HashMap<>();
+        response.put("message", "Grup şifresi başarıyla güncellendi.");
+        return ResponseEntity.ok(response);
     }
 
     @PostMapping("/join")

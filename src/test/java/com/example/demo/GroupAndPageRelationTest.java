@@ -6,6 +6,7 @@ import com.example.demo.Bussiness.IStorageService;
 import com.example.demo.Bussiness.PageService;
 import com.example.demo.DTOs.AttachmentMapper;
 import com.example.demo.DTOs.GroupMapper;
+import com.example.demo.DTOs.GroupPasswordUpdateRequest;
 import com.example.demo.DTOs.GroupRequest;
 import com.example.demo.DTOs.GroupResponse;
 import com.example.demo.DTOs.JoinRequest;
@@ -155,5 +156,28 @@ class GroupAndPageRelationTest {
         // Remove from all remaining groups
         pageService.removeFromGroup(50L);
         assertTrue(page.getGroups().isEmpty());
+    }
+
+    @Test
+    void updateGroupPasswordHashesAndSavesNewPassword() {
+        BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
+        UserMapper userMapper = new UserMapper();
+        AttachmentMapper attachmentMapper = new AttachmentMapper();
+        PageMapper pageMapper = new PageMapper(attachmentMapper);
+        GroupMapper groupMapper = new GroupMapper(pageMapper, userMapper);
+
+        GroupService groupService = new GroupService(
+                groupRepository, encoder, pageRepository, userMapper, pageMapper,
+                groupMapper, securityContextUtil, eventPublisher);
+
+        Group group = new Group("Backend", encoder.encode("eskiSifre"));
+        group.setId(15L);
+        when(groupRepository.findById(15L)).thenReturn(Optional.of(group));
+
+        groupService.updateGroupPassword(15L, new GroupPasswordUpdateRequest("yeniSifre2026"));
+
+        assertTrue(encoder.matches("yeniSifre2026", group.getPassword()));
+        assertFalse(encoder.matches("eskiSifre", group.getPassword()));
+        verify(groupRepository).save(group);
     }
 }

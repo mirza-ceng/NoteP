@@ -79,16 +79,16 @@ package "DataAccess" {
     }
 
     interface PageRepository extends JpaRepository<Page, Long> {
-        + findByIdAndUserIdAndGroupId(id: Long, userId: Long, groupId: Long): Optional<Page>
-        + findByIdAndGroupId(id: Long, groupId: Long): Optional<Page>
+        + findByIdAndUserIdAndGroupsId(id: Long, userId: Long, groupId: Long): Optional<Page>
+        + findByIdAndGroupsId(id: Long, groupId: Long): Optional<Page>
         + findByIdAndUserId(id: Long, userId: Long): Optional<Page>
         + findByUserId(userId: Long): List<Page>
-        + findByGroupId(groupId: Long): List<Page>
+        + findByGroupsId(groupId: Long): List<Page>
         + existsByIdAndUserEMail(id: Long, eMail: String): boolean
-        + findByUserIdAndGroupId(userId: Long, groupId: Long): List<Page>
-        + findByIdAndUserOrGroupMember(pageId: Long, userId: Long): Optional<Page>  [@Query LEFT JOIN group.members]
+        + findByUserIdAndGroupsId(userId: Long, groupId: Long): List<Page>
+        + findByIdAndUserOrGroupMember(pageId: Long, userId: Long): Optional<Page>  [@Query LEFT JOIN groups.members]
         + findAllAuthorizedWithAttachments(pageIds: Collection<Long>, userId: Long): List<Page>  [@Query JOIN FETCH attachments]
-        + findByIdWithOwnerAndGroup(pageId: Long): Optional<Page>  [@Query JOIN FETCH user, group]
+        + findByIdWithOwner(pageId: Long): Optional<Page>  [@Query JOIN FETCH user]
     }
 
     interface GroupRepository extends JpaRepository<Group, Long> {
@@ -96,6 +96,7 @@ package "DataAccess" {
         + findByMembersId(userId: Long): List<Group>
         + existsByIdAndMembersId(groupId: Long, userId: Long): boolean
         + existsByIdAndMembersEMail(id: Long, eMail: String): boolean
+        + existsByIdAndOwnerEMail(id: Long, eMail: String): boolean
     }
 
     interface AttachmentRepository extends JpaRepository<Attachment, Long> {
@@ -120,6 +121,7 @@ package "Bussiness" {
         - groupRepository: GroupRepository
         + isPageOwner(pageId: Long, userEMail: String): boolean
         + isGroupMember(groupId: Long, userEMail: String): boolean
+        + isGroupOwner(groupId: Long, userEMail: String): boolean
     }
 
     class UserService {
@@ -151,6 +153,7 @@ package "Bussiness" {
         + updatePage(pageId: Long, pageRequest: PageRequest)
         + deleteById(pageId: Long)
         + addToGroup(pageId: Long, groupId: Long)
+        + removeFromGroup(pageId: Long, groupId: Long)
         + removeFromGroup(pageId: Long)
         + uploadAttachmentToResponse(pageId: Long, file: MultipartFile): AttachmentResponse
         + deleteAttachmentFromPage(pageId: Long, attachmentId: Long)
@@ -171,6 +174,7 @@ package "Bussiness" {
         + getPages(groupId: Long): List<PageResponse>
         + joinGroup(joinRequest: JoinRequest)
         + leaveFromGroup(groupId: Long)
+        + updateGroupPassword(groupId: Long, req: GroupPasswordUpdateRequest)
         + updatePageOfGroup(groupId: Long, pageId: Long, pageRequest: PageRequest)
     }
 
@@ -263,6 +267,10 @@ package "DTOs" {
 
     class GroupRequest {
         - name: String
+        - password: String
+    }
+
+    class GroupPasswordUpdateRequest {
         - password: String
     }
 
@@ -370,9 +378,10 @@ package "Controllers" {
         + updatePage(id: Long, pageRequest: PageRequest): ResponseEntity<Map<String, String>>
         + delete(id: Long): ResponseEntity<Map<String, String>>
         + addToGroup(pageId: Long, groupId: Long): ResponseEntity<Map<String, String>>
+        + removeFromSpecificGroup(pageId: Long, groupId: Long): ResponseEntity<Map<String, String>>
         + removeFromGroup(pageId: Long): ResponseEntity<Map<String, String>>
-        + addAttachment(pageId: Long, file: MultipartFile): ResponseEntity<AttachmentResponse>
-        + deleteAttachment(pageId: Long, attachmentId: Long): ResponseEntity<Map<String, String>>
+        + uploadFile(pageId: Long, file: MultipartFile): ResponseEntity<AttachmentResponse>
+        + deleteFile(pageId: Long, attachmentId: Long): ResponseEntity<Map<String, String>>
     }
 
     class GroupController {
@@ -381,6 +390,7 @@ package "Controllers" {
         + getMyGroups(): ResponseEntity<List<GroupResponse>>
         + getGroupById(id: Long): ResponseEntity<GroupResponse>
         + leaveFromGroup(id: Long): ResponseEntity<Map<String, String>>
+        + updateGroupPassword(id: Long, req: GroupPasswordUpdateRequest): ResponseEntity<Map<String, String>>
         + join(joinRequest: JoinRequest): ResponseEntity<Map<String, String>>
         + getPages(id: Long): ResponseEntity<List<PageResponse>>
         + updatePageOfGroup(id: Long, pageId: Long, pageRequest: PageRequest): ResponseEntity<Map<String, String>>
@@ -494,8 +504,7 @@ package "Rag" {
     }
 
     class DocumentChunkRepository {
-        + replaceChunksForPage(pageId: Long, userId: Long, groupId: Long, chunkContents: List<String>, embeddings: List<float[]>)
-        + updateGroupForPage(pageId: Long, groupId: Long): int
+        + replaceChunksForPage(pageId: Long, userId: Long, chunkContents: List<String>, embeddings: List<float[]>)
         + deleteByPageId(pageId: Long)
         + findUnindexedPageIds(limit: int): List<Long>
         + searchSimilarAuthorizedChunks(userId: Long, queryEmbedding: float[], excludedPageIds: Set<Long>, topK: int, similarityThreshold: double): List<RetrievedChunk>
@@ -876,9 +885,18 @@ Group endpointleri:
       id: ayrilacak grup id
     Basarili cevap:
       { "message": "Ayrilma islemi basarili." }
-    Olasi hatalar:
-      This group doesn't exist!
-      You are not member
+
+  PUT /api/groups/{id}/password
+    Auth: gerekli (yalnizca grup kurucusu / owner)
+    Body:
+      {
+        "password": "yeniGrupSifresi"
+      }
+    Basarili cevap:
+      { "message": "Grup sifresi basariyla guncellendi." }
+    Olasi hata:
+      403 Access Denied (kurucu degilse)
+      400 Validation error (min 4 - max 100 karakter)
 
   PUT /api/groups/{id}/pages/{pageId}
     Auth: gerekli

@@ -64,6 +64,7 @@ Frontend oturum açtıktan sonra `GET /api/auth/me` ile `currentUser` (`id`, `na
 | Grup Sayfalarını / Üyelerini Gör | Kullanıcı grubun üyesi (`my-groups` listesinde) | Üye değilse `403 Forbidden` |
 | Gruptaki Notu AI Sohbette Seç | Kullanıcı notun sahibi **veya** grubun üyesi | Yetkisizse `403 Forbidden` |
 | Grup Kurucu Rozeti ("Kurucu") | `member.id === group.ownerId` | `GroupResponse.ownerId` |
+| Grup Şifresini Güncelle / Sıfırla | `group.ownerId === currentUser.id` | Kurucu değilse `403 Forbidden` |
 
 ---
 
@@ -123,6 +124,10 @@ export interface PageResponse {
 export interface GroupRequest {
   name: string;      // Zorunlu (@NotBlank), benzersiz grup adı
   password: string;  // Zorunlu (@NotBlank)
+}
+
+export interface GroupPasswordUpdateRequest {
+  password: string;  // Zorunlu (@NotBlank), min 4 - max 100 karakter
 }
 
 export interface JoinRequest {
@@ -350,6 +355,15 @@ export interface ApiErrorResponse {
 #### `DELETE /api/groups/{id}` — Gruptan Ayrılma *(Yalnızca Grup Üyesi)*
 - **Başarılı Yanıt (`200 OK`):** `{ "message": "Ayrılma işlemi başarılı." }`
 - **Davranış:** Grubu silmez; yalnızca mevcut kullanıcıyı grup üyeliğinden çıkarır.
+
+#### `PUT /api/groups/{id}/password` — Grup Şifresini Güncelleme / Sıfırlama *(Yalnızca Grup Kurucusu)*
+- **İstek Gövdesi (`GroupPasswordUpdateRequest`):**
+  ```json
+  { "password": "yeniGrupSifresi123" }
+  ```
+- **Yetki:** Yalnızca grubun kurucusu (`group.ownerId === currentUser.id`) çağırabilir; aksi halde `403 Access Denied`.
+- **Davranış:** Eski şifre sorulmaz (unutulma senaryosu için). Yeni şifre BCrypt ile hash'lenerek kaydedilir; mevcut üyeler etkilenmez, yeni katılımlar yeni şifreyle yapılır.
+- **Başarılı Yanıt (`200 OK`):** `{ "message": "Grup şifresi başarıyla güncellendi." }`
 
 ---
 

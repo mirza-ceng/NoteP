@@ -6,6 +6,7 @@ package com.example.demo.Bussiness;
 
 import com.example.demo.AuthenticationElements.SecurityContextUtil;
 import com.example.demo.DTOs.GroupMapper;
+import com.example.demo.DTOs.GroupPasswordUpdateRequest;
 import com.example.demo.DTOs.GroupRequest;
 import com.example.demo.DTOs.GroupResponse;
 import com.example.demo.DTOs.JoinRequest;
@@ -133,6 +134,15 @@ public class GroupService {
         }
         groupRepository.save(group);
 
+    }
+
+    @PreAuthorize("@appSecurity.isGroupOwner(#groupId, authentication.name)")
+    @Transactional
+    public void updateGroupPassword(Long groupId, GroupPasswordUpdateRequest req) {
+        Group group = groupRepository.findById(groupId)
+                .orElseThrow(() -> new ResourceNotFoundException("Grup Bulunamadı!"));
+        group.setPassword(passwordEncoder.encode(req.getPassword()));
+        groupRepository.save(group);
     }
 
     //PAGE 
