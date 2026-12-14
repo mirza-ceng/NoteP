@@ -61,6 +61,11 @@ Uygulamayı çalıştırmadan önce mutlaka çözülmesi gereken, staged dosyala
   * **Dosya:** `src/main/java/com/example/demo/SecurityConfig.java`
   * **Çözüm:** İstemci URL uyumluluğu korunarak `permitAll()` kapsamı yalnızca `/api/auth/login` ve `/api/auth/register` olarak daraltıldı; `.cors(Customizer.withDefaults())` eklendi.
 
+- [x] **[P1] Token eksik/geçersiz/süresi dolmuş isteklerde 403 yerine 401 dön**
+  * **Dosyalar:** `SecurityConfig.java`, `AuthenticationElements/JsonAuthenticationEntryPoint.java`, `JsonAuthenticationEntryPointTest.java`
+  * **Sorun:** `httpBasic` kapalı ve `authenticationEntryPoint` tanımsız olduğundan Spring Security varsayılan olarak 403 döndürüyordu. `@ControllerAdvice` yalnızca controller katmanını kapsadığı için `GlobalExceptionHandler`'daki 401 ayrımı bu durumda hiç devreye girmiyordu; dokümanlardaki "401" beklentisi ile davranış çelişiyordu.
+  * **Çözüm:** `JsonAuthenticationEntryPoint` eklendi ve `.exceptionHandling(...)` ile bağlandı; yanıt `{ "error", "status": 401, "path" }` şablonunu kullanır. `@PreAuthorize` kaynaklı yetki hataları (kimliği doğrulanmış kullanıcı) 403 olarak kalır.
+
 - [x] **[P1] Spring Security oturum politikasını `STATELESS` yap**
   * **Dosya:** `src/main/java/com/example/demo/SecurityConfig.java`
   * **Çözüm:** `.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))` eklendi.
@@ -111,7 +116,7 @@ Uygulamayı çalıştırmadan önce mutlaka çözülmesi gereken, staged dosyala
 
 - [x] **[P1] `GlobalExceptionHandler` HTTP durum kodlarını ayrıştır**
   * **Dosya:** `src/main/java/com/example/demo/ExceptionHandling/GlobalExceptionHandler.java`
-  * **Çözüm:** Mevcut `{ "error", "status", "path" }` yanıt şablonu korunarak `AuthenticationException` (401), `AccessDeniedException` / `SecurityException` (403), `ResourceNotFoundException` (404) ve `MethodArgumentNotValidException` (400 + `validationErrors`) ayrımları eklendi.
+  * **Çözüm:** Mevcut `{ "error", "status", "path" }` yanıt şablonu korunarak `AuthenticationException` (401), `AccessDeniedException` / `SecurityException` (403), `ResourceNotFoundException` (404) ve `MethodArgumentNotValidException` (400 + `validationErrors`) ayrımları eklendi. *(Not: Filtre zincirinde, controller'a ulaşmadan reddedilen token hataları bu handler'a düşmez; onların 401'i `JsonAuthenticationEntryPoint` üzerinden üretilir.)*
 
 - [x] **[P2] `GroupController.updatePageOfGroup` üzerindeki eski güvenlik notunu doğrula ve temizle**
   * **Dosya:** `src/main/java/com/example/demo/Controllers/GroupController.java`

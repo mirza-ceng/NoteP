@@ -16,6 +16,7 @@
 2. **Kimlik Doğrulama (JWT):**
    - Yalnızca `POST /api/auth/register` ve `POST /api/auth/login` herkese açıktır.
    - `/api/auth/me` ve `/api/auth/update` **dahil** diğer tüm uç noktalar `Authorization: Bearer <token>` başlığı ister.
+   - Token eksik, geçersiz veya süresi dolmuşsa backend **HTTP 401** döner (gövde: `{ "error", "status", "path" }`). Frontend'de 401 oturum sonu demektir; 403 ise oturum geçerli ama işlem için yetki yok demektir ve oturum kapatılmamalıdır.
    - Token geçerlilik süresi **5 saattir**.
 3. **⚠️ Login Yanıtı JSON Değildir:**
    - `POST /api/auth/login` başarılı olduğunda JSON nesnesi **dönmez**; doğrudan **ham JWT string** (`text/plain`, örn. `eyJhbGciOiJIUzI1NiJ9...`) döner. Frontend'de `response.text()` olarak okunup saklanmalıdır (`response.json()` çağrılırsa parse hatası verir).
@@ -417,8 +418,8 @@ export interface ApiErrorResponse {
 | --- | --- | --- | --- |
 | **`400`** | İş kuralı ihlali (`RuntimeException`) | `{ "error": "YANLIS SIFRE GIRDINIZ!", "status": 400, "path": "/api/groups/join" }` | `error` mesajını doğrudan kullanıcıya (toast/snackbar) göster. |
 | **`400`** | Form doğrulama hatası (`@Valid`) | `{ "error": "title: Not başlığı boş olamaz!", "validationErrors": { "title": "Not başlığı boş olamaz!" }, "status": 400, "path": "/api/pages/save" }` | `validationErrors` varsa ilgili input alanlarının altına yaz, yoksa `error` göster. |
-| **`401`** | Token eksik, süresi dolmuş veya geçersiz | Spring Security / `{ "error": "...", "status": 401, "path": "..." }` | Saklanan token'ı sil ve kullanıcıyı `/login` ekranına yönlendir. |
-| **`403`** | Yetkisiz işlem (`@PreAuthorize` veya başkasının verisi) | `{ "error": "Access Denied", "status": 403, "path": "/api/pages/99" }` | *"Bu işlem için yetkiniz yok"* uyarısı göster. |
+| **`401`** | Token eksik, süresi dolmuş veya geçersiz (Spring Security filtre zincirinde `JsonAuthenticationEntryPoint` üretir) | `{ "error": "Oturum geçersiz veya süresi dolmuş. Lütfen tekrar giriş yapın.", "status": 401, "path": "/api/pages/my-list" }` | Saklanan token'ı sil ve kullanıcıyı `/login` ekranına yönlendir. |
+| **`403`** | Kimliği doğrulanmış kullanıcının yetkisiz işlemi (`@PreAuthorize` veya başkasının verisi). Token sorunları artık 403 değil **401** döner | `{ "error": "Access Denied", "status": 403, "path": "/api/pages/99" }` | *"Bu işlem için yetkiniz yok"* uyarısı göster. |
 | **`404`** | İstenen kayıt bulunamadı | `{ "error": "User not found", "status": 404, "path": "/api/auth/login" }` | Kayıt bulunamadı uyarısı göster veya listeyi yenile. |
 | **`500`** | Beklenmeyen sunucu hatası | `{ "error": "Internal Server Error", "status": 500, "path": "..." }` | Genel bağlantı/sunucu hatası bildirimi göster. |
 
@@ -428,7 +429,7 @@ export interface ApiErrorResponse {
 
 1. **Uygulama Açılışı & Oturum Kontrolü:**
    - LocalStorage / SecureStorage içinde JWT varsa `GET /api/auth/me` çağır.
-   - `200` dönerse `currentUser` state'ine kaydet ve ana ekrana geç; `401`/`403` dönerse token'ı temizleyip Giriş ekranına yönlendir.
+   - `200` dönerse `currentUser` state'ine kaydet ve ana ekrana geç; `401` dönerse token'ı temizleyip Giriş ekranına yönlendir.
 2. **Notlarım & Çoklu Grup Paylaşım Akışı:**
    - `GET /api/pages/my-list` ve `GET /api/groups/my-groups` birlikte çekilir.
    - Bir not kartında `page.groupIds` içindeki ID'ler `myGroups` listesiyle eşleştirilerek notun hangi gruplarda paylaşıldığı rozet (chip/badge) olarak gösterilir.

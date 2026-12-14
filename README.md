@@ -166,6 +166,8 @@ Herkese açık uç noktalar:
 
 Diğer tüm uç noktalar (`/api/auth/me` ve `/api/auth/update` dahil) `Authorization: Bearer <jwt-token>` başlığı gerektirir (`SessionCreationPolicy.STATELESS`).
 
+Token eksik, geçersiz veya süresi dolmuşsa **HTTP 401** döner (`{ "error", "status", "path" }`); kimliği doğrulanmış kullanıcı yetkisiz bir kaynağa eriştiğinde ise **HTTP 403** döner.
+
 ## API Uç Noktaları
 
 ### Auth (`/api/auth`)
@@ -231,7 +233,7 @@ Diğer tüm uç noktalar (`/api/auth/me` ve `/api/auth/update` dahil) `Authoriza
 Birim testlerini çalıştırmak için:
 
 ```bash
-.\mvnw.cmd test "-Dtest=SecurityComponentsTest,ChatServiceTest,GeminiServiceImplTest,UserAndExceptionHandlingTest,RagModuleTest,GroupAndPageRelationTest"
+.\mvnw.cmd test "-Dtest=SecurityComponentsTest,JsonAuthenticationEntryPointTest,ChatServiceTest,GeminiServiceImplTest,UserAndExceptionHandlingTest,RagModuleTest,GroupAndPageRelationTest"
 ```
 
 ## Proje Yapısı

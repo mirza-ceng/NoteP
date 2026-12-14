@@ -5,6 +5,7 @@
 package com.example.demo;
 
 import com.example.demo.AuthenticationElements.JWTFilter;
+import com.example.demo.AuthenticationElements.JsonAuthenticationEntryPoint;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -37,6 +38,9 @@ public class SecurityConfig {
     @Autowired
     private JWTFilter jwtFilter;
 
+    @Autowired
+    private JsonAuthenticationEntryPoint authenticationEntryPoint;
+
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
@@ -44,6 +48,8 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf.disable()) // Mobil uygulamalar için CSRF'i kapatıyoruz
                 .httpBasic(httpBasic -> httpBasic.disable()) // Basic auth'u devre dışı bırak
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                // Token eksik/geçersiz/süresi dolmuşsa 403 değil 401 dön (httpBasic kapalı olduğu için varsayılan 403'tür)
+                .exceptionHandling(ex -> ex.authenticationEntryPoint(authenticationEntryPoint))
                 .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml").permitAll()
                 .requestMatchers("/api/auth/login", "/api/auth/register").permitAll() // Yalnızca giriş ve kayıt herkese açık
