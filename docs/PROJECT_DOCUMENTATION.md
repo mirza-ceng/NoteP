@@ -23,11 +23,11 @@
 | Framework           | Spring Boot 3.3.4                               |
 | Web Layer           | Spring Web MVC (REST)                           |
 | Security            | Spring Security + JWT (jjwt 0.12.5)             |
-| Database            | JPA / Hibernate                                 |
-| Database Drivers    | MySQL (local), PostgreSQL (production/Render)   |
+| Database            | JPA / Hibernate + Spring JDBC (`NamedParameterJdbcTemplate`) |
+| Database Drivers    | PostgreSQL + `pgvector` (RAG & production/Render), MySQL (local fallback) |
 | Validation          | Hibernate Validator (Bean Validation)           |
 | API Documentation   | Springdoc OpenAPI 2.6.0 (Swagger UI)            |
-| AI Integration      | Spring AI 1.1.0-M3 + Google Gemini 2.5 Flash    |
+| AI Integration      | Spring AI 1.1.0-M3 (`gemini-2.5-flash` + `gemini-embedding-001`) |
 | File Storage        | Supabase S3-compatible API (AWS SDK S3 v2)      |
 | Testing             | Spring Boot Starter Test                        |
 | Utility             | Lombok (on Attachment entity)                   |
@@ -86,10 +86,11 @@ server.port=${PORT:8081}
 | Page   | createdDate | `created_date`   |
 | Page   | lastUpdateDate | `last_update_date` |
 | Page   | user       | `user_id` (FK)    |
-| Page   | group      | `group_id` (FK, nullable) |
+| Page   | groups     | `group_pages(page_id, group_id)` (join table) |
 | Group  | id         | `group_id`        |
 | Group  | name       | `name`            |
 | Group  | password   | `password`        |
+| Group  | owner      | `owner_id` (FK, nullable) |
 | Attachment | id     | `id`              |
 | Attachment | fileName | `file_name`      |
 | Attachment | fileUrl  | `file_url`       |
@@ -127,6 +128,9 @@ public class User {
 
     @ManyToMany(mappedBy = "members")
     List<Group> groups = new ArrayList<>();
+
+    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
+    List<Conversation> conversations = new ArrayList<>();
 }
 ```
 
@@ -144,8 +148,11 @@ public class Page {
     @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "user_id", nullable = false)
     User user;
 
-    @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "group_id")
-    Group group;       // nullable - a page may not be in any group
+    @ManyToMany
+    @JoinTable(name = "group_pages",
+        joinColumns = @JoinColumn(name = "page_id"),
+        inverseJoinColumns = @JoinColumn(name = "group_id"))
+    List<Group> groups = new ArrayList<>();   // a page can be in 0, 1, or multiple groups
     
     @OneToMany(mappedBy = "page", cascade = CascadeType.ALL, orphanRemoval = true)
     List<Attachment> attachments = new ArrayList<>();
@@ -161,18 +168,22 @@ public class Group {
     @Column(name = "name", nullable = false) String name;
     @Column(name = "password", nullable = false) String password;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "owner_id")
+    User owner;   // group creator (can reset group password)
+
     @ManyToMany
     @JoinTable(name = "group_members",
         joinColumns = @JoinColumn(name = "group_id"),
         inverseJoinColumns = @JoinColumn(name = "user_id"))
     List<User> members = new ArrayList<>();
 
-    @OneToMany(mappedBy = "group", cascade = {CascadeType.PERSIST, CascadeType.MERGE})
+    @ManyToMany(mappedBy = "groups")
     List<Page> pages = new ArrayList<>();
 
     @PreRemove
     private void detachPagesBeforeRemove() {
-        // Detaches pages (group = null) so deleting a group never deletes users' notes
+        // Removes this group from page.getGroups() so deleting a group never deletes users' notes
     }
 }
 ```
@@ -244,13 +255,13 @@ public enum Role {
 
 ```
 User     ──OneToMany──→ Page          (A user has many pages)
-User     ──ManyToMany→ Group          (A user belongs to many groups, a group has many users)
+User     ──ManyToMany←→ Group         (group_members: a user belongs to many groups, a group has many users)
 User     ──OneToMany──→ Conversation  (A user has many chat conversations)
-Group    ──OneToMany──→ Page         (A group has many pages)
+Group    ──ManyToOne──→ User          (owner_id: a group has one creator/owner)
+Page     ──ManyToMany←→ Group         (group_pages: a page can be shared in multiple groups; a group has many pages)
 Page     ──ManyToOne──→ User          (A page belongs to one user/owner)
-Page     ──ManyToOne──→ Group         (A page belongs to one group, nullable)
 Page     ──OneToMany──→ Attachment    (A page has many attachments)
-Page     ──ManyToMany←→ Conversation  (A conversation references many pages; a page can appear in many conversations)
+Page     ──ManyToMany←→ Conversation  (conversation_pages: a conversation references many pages)
 Attachment ──ManyToOne→ Page          (An attachment belongs to one page)
 Conversation ──OneToMany──→ ChatMessage (A conversation has many messages)
 Conversation ──ManyToOne──→ User       (A conversation belongs to one user)
@@ -287,15 +298,15 @@ src/main/java/com/example/demo/
 │   └── SecurityContextUtil.java ← Centralized helper to fetch authenticated User / email safely
 │
 ├── Bussiness/                 ← Service layer (business logic & method-security evaluator)
-│   ├── AppSecurity.java       ← @Component("appSecurity"): isPageOwner & isGroupMember for @PreAuthorize
+│   ├── AppSecurity.java       ← @Component("appSecurity"): isPageOwner, isGroupMember & isGroupOwner for @PreAuthorize
 │   ├── UserService.java       ← User CRUD, auth, profile, implements UserDetailsService
-│   ├── GroupService.java      ← Group CRUD, membership, page management (join by name+password)
-│   ├── PageService.java       ← Page CRUD, group assignment, file attachment management
+│   ├── GroupService.java      ← Group CRUD, membership, password update, page management (join by name+password)
+│   ├── PageService.java       ← Page CRUD, multi-group sharing, file attachment management
 │   ├── IStorageService.java   ← Interface for file storage operations
 │   ├── SupabaseServiceImpl.java ← Supabase S3 implementation of IStorageService
 │   ├── IAiService.java        ← Interface for AI chat response generation
 │   ├── GeminiServiceImpl.java ← Google Gemini implementation of IAiService (uses Spring AI ChatModel)
-│   └── ChatService.java       ← Orchestrates AI chat with page context retrieval
+│   └── ChatService.java       ← Orchestrates AI chat with manual page context + pgvector RAG retrieval
 │
 ├── Controllers/               ← REST endpoints
 │   ├── UserController.java    ← /api/auth/**
@@ -309,9 +320,10 @@ src/main/java/com/example/demo/
 │   ├── UserResponse.java      ← User profile output
 │   ├── UserUpdateRequest.java ← Password update payload
 │   ├── PageRequest.java       ← Create/update page payload
-│   ├── PageResponse.java      ← Page output (includes groupId, ownerId, ownerName, attachments: List<AttachmentResponse>)
+│   ├── PageResponse.java      ← Page output (includes groupIds: List<Long>, ownerId, ownerName, attachments: List<AttachmentResponse>)
 │   ├── GroupRequest.java      ← Create group payload
-│   ├── GroupResponse.java     ← Group output (includes members & pages lists)
+│   ├── GroupPasswordUpdateRequest.java ← Group password reset payload (owner only)
+│   ├── GroupResponse.java     ← Group output (includes ownerId, ownerName, members & pages lists)
 │   ├── JoinRequest.java       ← Join group payload (groupName + password)
 │   ├── AttachmentRequest.java ← Attachment creation payload
 │   ├── AttachmentResponse.java ← Attachment output (id, fileName, fileUrl, fileType, fileSize, createdTime)
@@ -329,14 +341,14 @@ src/main/java/com/example/demo/
 │
 ├── DataAccess/                ← Spring Data JPA Repositories
 │   ├── UserRepository.java    ← findByEMail, existsByEMail, existsByEMailAndName, updatePasswordByEmail (@Modifying @Query)
-│   ├── PageRepository.java    ← findByIdAndUserId, findByIdAndGroupId, findByIdAndUserIdAndGroupId,
-│   │                            findByUserId, findByGroupId, findByUserIdAndGroupId, existsByIdAndUserEMail,
+│   ├── PageRepository.java    ← findByIdAndUserId, findByIdAndGroupsId, findByIdAndUserIdAndGroupsId,
+│   │                            findByUserId, findByGroupsId, findByUserIdAndGroupsId, existsByIdAndUserEMail,
 │   │                            findByIdAndUserOrGroupMember, findAllAuthorizedWithAttachments (JOIN FETCH),
-│   │                            findByIdWithOwnerAndGroup (JOIN FETCH for async RAG indexing)
-│   ├── GroupRepository.java   ← findByName, findByMembersId, existsByIdAndMembersId, existsByIdAndMembersEMail
+│   │                            findByIdWithOwner (JOIN FETCH for async RAG indexing)
+│   ├── GroupRepository.java   ← findByName, findByMembersId, existsByIdAndMembersId, existsByIdAndMembersEMail, existsByIdAndOwnerEMail
 │   ├── AttachmentRepository.java ← findByPageId
 │   ├── ConversationRepository.java ← findByUserIdOrderByCreatedDateDesc, findByIdAndUserId, existsByIdAndUserId
-│   └── ChatMessageRepository.java ← findByConversationIdOrderByCreatedDateAsc (with/without Pageable)
+│   └── ChatMessageRepository.java ← findByConversationIdOrderByCreatedDateDescIdDesc (Pageable), findByConversationIdOrderByCreatedDateAscIdAsc
 │
 ├── Entities/                  ← JPA entities
 │   ├── User.java              → table: app_user
@@ -356,7 +368,7 @@ src/main/java/com/example/demo/
 │   ├── RagAsyncConfig.java    ← @EnableAsync + ragTaskExecutor thread pool
 │   ├── PgVectorSchemaInitializer.java ← Auto-creates vector extension, document_chunk table & HNSW index on Postgres
 │   ├── TextChunker.java       ← Semantic paragraph/sentence chunker with title prefix & overlap
-│   ├── PageIndexEvent.java    ← Domain event (UPSERT / GROUP_CHANGED / DELETE)
+│   ├── PageIndexEvent.java    ← Domain event (UPSERT / DELETE)
 │   ├── DocumentChunkRepository.java ← JDBC pgvector upsert + tenant-filtered cosine similarity search
 │   ├── RagIndexingService.java ← @Async + @TransactionalEventListener(AFTER_COMMIT) indexer & startup backfill
 │   └── RagRetrievalService.java ← Query-time top-K tenant-filtered retrieval (skips when manual pageIds selected by default)
@@ -432,6 +444,7 @@ http
    Provides declarative ownership and membership checks used with `@PreAuthorize` on `PageService` and `GroupService` methods:
    - `isPageOwner(Long pageId, String userEMail)` → `pageRepository.existsByIdAndUserEMail(pageId, userEMail)`
    - `isGroupMember(Long groupId, String userEMail)` → `groupRepository.existsByIdAndMembersEMail(groupId, userEMail)`
+   - `isGroupOwner(Long groupId, String userEMail)` → `groupRepository.existsByIdAndOwnerEMail(groupId, userEMail)`
    - Failing a `@PreAuthorize` check throws Spring Security's `AccessDeniedException`, mapped to **HTTP 403 Forbidden** by `GlobalExceptionHandler`.
 
 ---
@@ -502,8 +515,9 @@ http
 | GET    | `/api/pages/my-list`                        | List current user's pages            |
 | PUT    | `/api/pages/{id}`                           | Update a page (only owner)           |
 | DELETE | `/api/pages/{id}`                           | Delete a page (only owner)           |
-| PUT    | `/api/pages/{pageId}/add-to-group/{groupId}` | Add page to a group                  |
-| PUT    | `/api/pages/{pageId}/remove-from-group`     | Remove page from its group           |
+| PUT    | `/api/pages/{pageId}/add-to-group/{groupId}` | Share/add page to a group (multi-group supported) |
+| PUT    | `/api/pages/{pageId}/remove-from-group/{groupId}` | Remove page from a specific group (only owner) |
+| PUT    | `/api/pages/{pageId}/remove-from-group`     | Remove page from all groups (only owner) |
 | POST   | `/api/pages/{pageId}/attachments`           | Upload a file attachment to a page   |
 | DELETE | `/api/pages/{pageId}/attachments/{attachmentId}` | Delete a file attachment from a page |
 
@@ -526,7 +540,7 @@ http
     "id": 1,
     "title": "Ders Notu",
     "content": "Spring Boot çalışma notları",
-    "groupId": null,
+    "groupIds": [],
     "ownerId": 1,
     "ownerName": "Ali",
     "attachments": []
@@ -559,18 +573,31 @@ http
 ```json
 // No request body
 // Requires @PreAuthorize: user must own the page AND be a member of the target group
+// Supports multi-group sharing (does NOT remove existing group memberships)
 // Success Response (200)
 { "message": "Not başarıyla gruba dahil edildi." }
 // Possible errors:
 // "Access Denied" (403) - not page owner or not a member of target group
 ```
 
+#### PUT `/api/pages/{pageId}/remove-from-group/{groupId}`
+```json
+// No request body
+// Requires @PreAuthorize: user must own the page
+// Removes the page ONLY from the specified group; other group associations remain intact
+// Success Response (200)
+{ "message": "Not belirtilen gruptan çıkarıldı." }
+// Possible errors:
+// "Access Denied" (403) - not page owner
+```
+
 #### PUT `/api/pages/{pageId}/remove-from-group`
 ```json
 // No request body
 // Requires @PreAuthorize: user must own the page
+// Detaches the page from ALL groups it is currently shared with
 // Success Response (200)
-{ "message": "Not gruptan cıkarıldı." }
+{ "message": "Not tüm gruplardan çıkarıldı." }
 // Possible errors:
 // "Access Denied" (403) - not page owner
 // "Page doesn't have a group" (400)
@@ -610,13 +637,14 @@ http
 
 | Method | Endpoint                              | Description                              |
 | ------ | ------------------------------------- | ---------------------------------------- |
-| POST   | `/api/groups/create`                  | Create a new group                       |
+| POST   | `/api/groups/create`                  | Create a new group (creator becomes owner + member) |
 | GET    | `/api/groups/my-groups`               | List current user's groups               |
 | GET    | `/api/groups/{id}`                    | Get group details (must be member)       |
 | POST   | `/api/groups/join`                    | Join a group with name + password        |
 | DELETE | `/api/groups/{id}`                    | Leave (exit) a group                     |
+| PUT    | `/api/groups/{id}/password`           | Reset/update group password (only group owner) |
 | GET    | `/api/groups/{id}/pages`              | List all pages in a group                |
-| PUT    | `/api/groups/{id}/pages/{pageId}`     | Update a page inside a group             |
+| PUT    | `/api/groups/{id}/pages/{pageId}`     | Update own page inside a group           |
 
 #### POST `/api/groups/create`
 ```json
@@ -625,7 +653,7 @@ http
   "name": "Backend Ekibi",
   "password": "group123"
 }
-// The creator automatically becomes a member
+// The creator automatically becomes both the group owner (ownerId) and first member
 // Success Response (200)
 { "message": "Grup Olusturma Basarılı!" }
 // Error (400)
@@ -639,6 +667,8 @@ http
   {
     "id": 1,
     "name": "Backend Ekibi",
+    "ownerId": 1,
+    "ownerName": "Ali",
     "members": [
       {"id": 1, "name": "Ali", "surName": "Yilmaz", "eMail": "ali@example.com"}
     ],
@@ -654,6 +684,8 @@ Note: This only returns groups the current user is a member of. Pages list may b
 {
   "id": 1,
   "name": "Backend Ekibi",
+  "ownerId": 1,
+  "ownerName": "Ali",
   "members": [
     {"id": 1, "name": "Ali", "surName": "Yilmaz", "eMail": "ali@example.com"},
     {"id": 2, "name": "Ayşe", "surName": "Kaya", "eMail": "ayse@example.com"}
@@ -663,7 +695,7 @@ Note: This only returns groups the current user is a member of. Pages list may b
       "id": 1,
       "title": "Ders Notu",
       "content": "Spring Boot notları",
-      "groupId": 1,
+      "groupIds": [1],
       "ownerId": 1,
       "ownerName": "Ali",
       "attachments": []
@@ -698,6 +730,20 @@ Note: This only returns groups the current user is a member of. Pages list may b
 // "Access Denied" (403) - user is not a member of the group (or group does not exist)
 ```
 
+#### PUT `/api/groups/{id}/password` (Update / Reset Group Password)
+```json
+// Request (GroupPasswordUpdateRequest: @NotBlank, min 4 - max 100 chars)
+{
+  "password": "newGroupPassword123"
+}
+// Requires @PreAuthorize("@appSecurity.isGroupOwner(#groupId, authentication.name)")
+// Old password is NOT required (allows owner to reset forgotten password)
+// Success Response (200)
+{ "message": "Grup şifresi başarıyla güncellendi." }
+// Possible errors:
+// "Access Denied" (403) - user is not the group owner
+```
+
 #### GET `/api/groups/{id}/pages`
 ```json
 // Success Response (200)
@@ -706,7 +752,7 @@ Note: This only returns groups the current user is a member of. Pages list may b
     "id": 1,
     "title": "Ders Notu",
     "content": "Spring Boot notları",
-    "groupId": 1,
+    "groupIds": [1],
     "ownerId": 1,
     "ownerName": "Ali",
     "attachments": []
@@ -729,7 +775,7 @@ Note: This only returns groups the current user is a member of. Pages list may b
 // Error (404) - if the page does not belong to the specified group
 { "error": "Page not found!       ", "status": 404, "path": "/api/groups/1/pages/5" }
 ```
-This endpoint requires **both** group membership and page ownership (`@PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name) and @appSecurity.isPageOwner(#pageId, authentication.name)")`), and verifies via `pageRepository.findByIdAndGroupId(pageId, groupId)` that the page actually belongs to that group. Other group members can read group pages, but **only the page owner** can update their own page.
+This endpoint requires **both** group membership and page ownership (`@PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name) and @appSecurity.isPageOwner(#pageId, authentication.name)")`), and verifies via `pageRepository.findByIdAndGroupsId(pageId, groupId)` that the page is actually shared with that group. Other group members can read group pages, but **only the page owner** can update their own page.
 
 ### 6.4 Chat Endpoints (`/api/chat/`) - All require JWT
 
@@ -759,34 +805,32 @@ This endpoint requires **both** group membership and page ownership (`@PreAuthor
 // Success Response (200)
 { "conversationId": 1, "response": "İkinci notta... (AI generated response)" }
 
-// Request (without context - general chat)
+// Request (without manual selection - triggers automatic pgvector RAG search across user & group notes)
 {
-  "message": "Merhaba, nasılsın?",
+  "message": "Veritabanı ödevinin teslim tarihi neydi?",
   "pageIds": []
 }
 // Success Response (200)
-{ "conversationId": 2, "response": "Merhaba! Ben NoteP asistanıyım... (AI generated response)" }
+{ "conversationId": 2, "response": "Notlarınıza göre... (AI generated response)" }
 ```
 
 - **Auth:** Required (JWT token)
 - **Request body:** `ChatRequest` record with fields:
   - `message` (String, @NotBlank) - The user's message
-  - `pageIds` (List<Long>, nullable) - Optional list of page IDs to use as context
+  - `pageIds` (List<Long>, nullable) - Optional list of page IDs to focus on (`empty/null` → automatic `pgvector` RAG search; `non-empty` → focuses on selected notes & attachments when `notep.rag.combine-with-manual=false`)
   - `conversationId` (Long, nullable) - Optional conversation ID. If null → new conversation is created with the first 30 chars of the message as title. If provided → continues the existing conversation (must belong to the authenticated user).
 - **How it works:**
   1. `ChatController` receives the `ChatRequest`
   2. `ChatService.handleChatWithContext()` retrieves authenticated user via `SecurityContextUtil`
   3. If `conversationId` is null → creates and saves a new `Conversation` (title = first 30 chars of message + "..."). If provided → validates via `ConversationRepository.findByIdAndUserId()` (checks ownership; throws `SecurityException` → `403` otherwise)
-  4. Deduplicates `pageIds` (`LinkedHashSet`), skips nulls, and for each page ID fetches the page using `PageRepository.findByIdAndUserOrGroupMember()` (allows access if user owns the page OR is a member of the page's group; throws `SecurityException` → `403` otherwise)
-  5. Syncs the validated pages onto the conversation via `conversation.setPages(authorizedPages)` (`conversation_pages` join table) and creates context objects containing title, content, and file URLs
-  6. Loads the last 20 messages of the conversation as history (via `PageRequest.of(0, 20)`)
-  7. Passes context + history to `IAiService.generateResponse(userMessage, contexts, history)`
-  8. Saves both the user message and the AI response as `ChatMessage` records (roles: USER/ASSISTANT)
-  9. `GeminiServiceImpl` implements the AI service using Spring AI's `ChatModel` (Google Gemini 2.5 Flash)
-  10. The system prompt instructs the AI to act as NoteP's smart assistant
-  11. File URLs from attachments are loaded as `Media` objects (images, PDFs, etc.) and sent to Gemini for multimodal understanding
-  12. Conversation history is added as alternating `UserMessage` / `AssistantMessage` objects before the current message
-  13. Returns `ChatResponse(conversation.getId(), aiResponse)`
+  4. Deduplicates `pageIds` (`LinkedHashSet`), skips nulls, and fetches all requested pages + attachments in a **single query** via `PageRepository.findAllAuthorizedWithAttachments()` (allows access if user owns the page OR is a member of any group the page is shared with; throws `SecurityException` → `403` if any ID is missing/unauthorized)
+  5. Syncs the validated pages onto the conversation via `conversation.setPages(authorizedPages)` (`conversation_pages` join table) and builds typed `SelectedNoteContext` objects (`pageId`, `title`, `content`, `attachments` with `fileName`/`fileUrl`/`fileType`)
+  6. Calls `RagRetrievalService.retrieveRelevantChunks()` — when `pageIds` is empty (or `combine-with-manual=true`) and PostgreSQL `pgvector` is active, embeds the query via `gemini-embedding-001` (`768` dim) and searches top-K (`5`, threshold `0.45`) authorized chunks across user-owned and `group_pages`/`group_members`-accessible notes
+  7. Loads the **most recent 20 messages** via `ChatMessageRepository.findByConversationIdOrderByCreatedDateDescIdDesc(..., PageRequest.of(0, 20))` and reverses them into chronological order (`Collections.reverse`)
+  8. Passes a unified `ChatContext(userMessage, selectedNotes, retrievedChunks, history)` to `IAiService.generateResponse(chatContext)`
+  9. `GeminiServiceImpl` builds a direct `SystemMessage` (avoiding template crashes on `{...}` code blocks) enforcing character budgets (`20k` per note, `10k` per text attachment, `60k` total) and anti-hallucination rules
+  10. Supported media (`image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/pdf`) are attached as multimodal `Media`; plain-text files (`.txt`, `.md`, `.csv`, `.json`) are downloaded and injected as text; unsupported binaries (`.docx`, `.xlsx`, etc.) are honestly labeled
+  11. Saves both the user message and the AI response as `ChatMessage` records (`USER` / `ASSISTANT`) and returns `ChatResponse(conversation.getId(), aiResponse)`
 - **Validation:** `message` field cannot be blank (`@NotBlank`)
 
 #### GET `/api/chat/conversations`
@@ -837,6 +881,7 @@ This endpoint requires **both** group membership and page ownership (`@PreAuthor
 |                      | content   | @NotBlank, max 10000                 |
 | **GroupRequest**     | name      | @NotBlank                            |
 |                      | password  | @NotBlank                            |
+| **GroupPasswordUpdateRequest** | password | @NotBlank, min 4, max 100     |
 | **JoinRequest**      | groupName | @NotBlank                            |
 |                      | password  | @NotBlank                            |
 | **ChatRequest**      | message   | @NotBlank                            |
@@ -955,28 +1000,30 @@ Secrets are never committed to `application.properties`. Locally, provide `DB_PA
 - Adding a page to a group additionally enforces `@appSecurity.isGroupMember(#groupId, authentication.name)`
 - Deleting a page deletes all its files from Supabase S3 before deleting the DB entity
 
-### Page Access for Chat
-- `ChatService` uses `PageRepository.findByIdAndUserOrGroupMember()` which allows page access if:
-  - The user owns the page, OR
-  - The user is a member of the group the page belongs to
+### Page Access for Chat & RAG
+- `ChatService` uses `PageRepository.findAllAuthorizedWithAttachments()` (single `JOIN FETCH` query) which allows manual page access if:
+  - The user owns the page (`p.user.id = :userId`), OR
+  - The user is a member of **any** group the page is shared with (`p.groups` → `g.members`)
 - Only pages passing this check are stored in `conversation_pages` (`conversation.setPages(authorizedPages)`)
+- Automatic `pgvector` RAG search (`DocumentChunkRepository.searchSimilarAuthorizedChunks`) enforces the exact same tenant filter in SQL (`dc.user_id = :userId` OR `EXISTS (SELECT 1 FROM group_pages gp JOIN group_members gm ...)`).
 
 ### Group Membership & Security
-- When creating a group, the creator is automatically added as a member
+- When creating a group, the creator is set as both `group.setOwner(creator)` (`owner_id`) and the first member
 - Group passwords are BCrypt-hashed
+- Only the **group owner** (`@PreAuthorize("@appSecurity.isGroupOwner(#groupId, authentication.name)")`) can reset/update the group password via `PUT /api/groups/{id}/password` (no old password required; existing members remain in the group)
 - Group details/pages can only be viewed by **members** of the group (`@PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name)")`)
 - To join a group, user must provide the correct group **name** AND **password** (via `JoinRequest` with `groupName` + `password`)
-- Updating a page via `PUT /api/groups/{id}/pages/{pageId}` requires **both** group membership AND page ownership (`@PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name) and @appSecurity.isPageOwner(#pageId, authentication.name)")`), plus `pageRepository.findByIdAndGroupId(pageId, groupId)` verification that the page belongs to that group. Other group members have read-only access to the group's pages.
+- Updating a page via `PUT /api/groups/{id}/pages/{pageId}` requires **both** group membership AND page ownership (`@PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name) and @appSecurity.isPageOwner(#pageId, authentication.name)")`), plus `pageRepository.findByIdAndGroupsId(pageId, groupId)` verification that the page belongs to that group. Other group members have read-only access to the group's pages.
 - Users can leave a group via `DELETE /api/groups/{id}` which:
   - Verifies membership via `@PreAuthorize`
   - Removes the user from the group's members list and removes the group from the user's groups list (bidirectional relationship maintenance)
   - Saves the group
 
-### Page ↔ Group Relationship
-- A page can be in at most one group (or none)
-- Adding to group: sets `page.setGroup(group)` and adds page to `group.getPages()`
-- Removing from group: sets `page.setGroup(null)` and removes page from `group.getPages()`
-- If page is already in a group, adding it to another group replaces the reference
+### Page ↔ Group Relationship (Many-to-Many)
+- A page can belong to **0, 1, or multiple groups simultaneously** via the `group_pages(page_id, group_id)` join table (`PageResponse.groupIds: List<Long>`)
+- Adding to a group (`PUT /api/pages/{pageId}/add-to-group/{groupId}`): adds `group` to `page.getGroups()` and `page` to `group.getPages()` without removing existing group shares
+- Removing from a specific group (`PUT /api/pages/{pageId}/remove-from-group/{groupId}`): removes only that group from `page.getGroups()` while keeping other group shares intact
+- Removing from all groups (`PUT /api/pages/{pageId}/remove-from-group`): clears all group associations for that page
 
 ### Auditing
 - `@EnableJpaAuditing` in main application class
@@ -988,19 +1035,19 @@ Secrets are never committed to `application.properties`. Locally, provide `DB_PA
 1. Controller receives `PageRequest` (`title` + `content`)
 2. Service resolves authenticated user via `securityContextUtil.getAuthenticatedUser()`
 3. Service creates `new Page(dto.getTitle(), dto.getContent())` and calls `page.setUser(u)`
-4. Saves via `pageRepository.save(page)`
+4. Saves via `pageRepository.save(page)` and publishes `PageIndexEvent(page.getId(), UPSERT)` so `RagIndexingService` chunks and embeds the note asynchronously after commit
 
-### AI Chat Data Flow (Multi-Turn)
+### AI Chat Data Flow (Multi-Turn + pgvector RAG)
 1. Controller receives `ChatRequest` (`message` + optional `pageIds` + optional `conversationId`)
 2. `ChatService` retrieves authenticated user via `securityContextUtil.getAuthenticatedUser()`
 3. If `conversationId` is null → creates and saves new `Conversation` (title = first 30 chars of user message). If provided → validates ownership via `findByIdAndUserId()`
-4. Deduplicates `pageIds` (`LinkedHashSet`) and for each non-null `pageId` verifies ownership OR group membership via `findByIdAndUserOrGroupMember()`
-5. Persists `conversation.setPages(authorizedPages)` and gathers context: `title`, `content`, and attachment `fileUrls`
-6. Loads last 20 chat messages as history (via `ChatMessageRepository.findByConversationIdOrderByCreatedDateAsc` with `Pageable`)
-7. Calls `IAiService.generateResponse(userMessage, contexts, history)`
-8. Saves user's message and AI response as `ChatMessage` records (roles `USER`/`ASSISTANT`)
-9. `GeminiServiceImpl` builds system message + note context, conversation history (`UserMessage` / `AssistantMessage`), and current `UserMessage` with multimodal `Media` attachments, then calls Google Gemini 2.5 Flash via `chatModel.call()`
-10. Returns `ChatResponse(conversation.getId(), aiResponse)`
+4. Deduplicates `pageIds` (`LinkedHashSet`) and fetches all authorized pages + attachments in one query via `findAllAuthorizedWithAttachments()`
+5. Persists `conversation.setPages(authorizedPages)` and builds `List<SelectedNoteContext>`
+6. Calls `ragRetrievalService.retrieveRelevantChunks(u.getId(), userMessage, uniquePageIds)` (runs automatically when `pageIds` is empty, or alongside manual selection if `combine-with-manual=true`)
+7. Loads the **most recent 20 chat messages** via `ChatMessageRepository.findByConversationIdOrderByCreatedDateDescIdDesc(..., PageRequest.of(0, 20))` and reverses them into chronological order
+8. Calls `IAiService.generateResponse(new ChatContext(userMessage, selectedNotes, retrievedChunks, history))`
+9. `GeminiServiceImpl` builds a direct `SystemMessage` (with character budgets `20k`/`10k`/`60k` and anti-hallucination rules), appends history (`UserMessage` / `AssistantMessage`) and current `UserMessage` (with multimodal `Media` attachments and inline plain-text attachments), then calls Google Gemini 2.5 Flash via `chatModel.call()`
+10. Saves user's message and AI response as `ChatMessage` records (roles `USER`/`ASSISTANT`) and returns `ChatResponse(conversation.getId(), aiResponse)`
 
 ### Conversation Management
 - **Create:** Automatically created when `conversationId` is null on `POST /api/chat`. Title derived from first 30 chars of the message.
@@ -1057,14 +1104,20 @@ public boolean isGroupMember(Long groupId, String userEMail) {
     return groupRepository.existsByIdAndMembersEMail(groupId, userEMail);
 }
 
+public boolean isGroupOwner(Long groupId, String userEMail) {
+    if (groupId == null || userEMail == null) return false;
+    return groupRepository.existsByIdAndOwnerEMail(groupId, userEMail);
+}
+
 // Example usage in GroupService.java:
 @PreAuthorize("@appSecurity.isGroupMember(#groupId, authentication.name) and @appSecurity.isPageOwner(#pageId, authentication.name)")
 @Transactional
 public void updatePageOfGroup(Long groupId, Long pageId, PageRequest pageReq) {
-    Page originPage = pageRepository.findByIdAndGroupId(pageId, groupId)
+    Page originPage = pageRepository.findByIdAndGroupsId(pageId, groupId)
         .orElseThrow(() -> new ResourceNotFoundException("Page not found!       "));
     pageMapper.updateEntityWithResponse(originPage, pageReq);
     pageRepository.save(originPage);
+    eventPublisher.publishEvent(new PageIndexEvent(originPage.getId(), PageIndexEvent.Action.UPSERT));
 }
 ```
 
@@ -1099,51 +1152,49 @@ if (jwtUtil.validateToken(jwt, eMail)) {
 void updatePasswordByEmail(@Param("eMail") String eMail, @Param("password") String password);
 ```
 
-### How AI chat works with page context (multi-turn):
+### How AI chat works with manual page context & pgvector RAG (multi-turn):
 ```java
 // ChatService.java
 @Transactional
 public ChatResponse handleChatWithContext(String userMessage, List<Long> pageIds, Long conversationId) {
     User u = securityContextUtil.getAuthenticatedUser();
-    Conversation conversation;
-    if (conversationId != null) {
-        conversation = conversationRepository.findByIdAndUserId(conversationId, u.getId())
-            .orElseThrow(() -> new SecurityException("Geçersiz oturum veya yetkisiz erişim! ID: " + conversationId));
-    } else {
-        String title = userMessage.length() > 30 ? userMessage.substring(0, 30) + "..." : userMessage;
-        conversation = new Conversation(u, title);
-        conversation = conversationRepository.save(conversation);
-    }
+    Conversation conversation = (conversationId != null)
+        ? conversationRepository.findByIdAndUserId(conversationId, u.getId())
+            .orElseThrow(() -> new SecurityException("Geçersiz oturum veya yetkisiz erişim! ID: " + conversationId))
+        : conversationRepository.save(new Conversation(u,
+            userMessage.length() > 30 ? userMessage.substring(0, 30) + "..." : userMessage));
+
+    LinkedHashSet<Long> uniquePageIds = new LinkedHashSet<>();
+    if (pageIds != null) pageIds.stream().filter(Objects::nonNull).forEach(uniquePageIds::add);
 
     List<Page> authorizedPages = new ArrayList<>();
-    List<Map<String, Object>> contexts = new ArrayList<>();
-    if (pageIds != null && !pageIds.isEmpty()) {
-        for (Long pageId : new LinkedHashSet<>(pageIds)) {
-            if (pageId == null) continue;
-            Page page = pageRepository.findByIdAndUserOrGroupMember(pageId, u.getId())
-                .orElseThrow(() -> new SecurityException("Not bulunamadı veya yetkisiz erişim! Id: " + pageId));
+    List<SelectedNoteContext> selectedNotes = new ArrayList<>();
+    if (!uniquePageIds.isEmpty()) {
+        Map<Long, Page> pageById = pageRepository.findAllAuthorizedWithAttachments(uniquePageIds, u.getId())
+            .stream().collect(Collectors.toMap(Page::getId, p -> p));
+        for (Long pageId : uniquePageIds) {
+            Page page = pageById.get(pageId);
+            if (page == null) throw new SecurityException("Not bulunamadı veya yetkisiz erişim! Id: " + pageId);
             authorizedPages.add(page);
-
-            Map<String, Object> context = new HashMap<>();
-            context.put("title", page.getTitle());
-            context.put("content", page.getContent());
-            List<String> fileUrls = new ArrayList<>();
-            if (page.getAttachments() != null) {
-                for (Attachment attachment : page.getAttachments()) {
-                    fileUrls.add(attachment.getFileUrl());
-                }
-            }
-            context.put("fileUrls", fileUrls);
-            contexts.add(context);
+            List<SelectedNoteContext.AttachmentItem> attachments = page.getAttachments().stream()
+                .map(a -> new SelectedNoteContext.AttachmentItem(a.getFileName(), a.getFileUrl(), a.getFileType()))
+                .toList();
+            selectedNotes.add(new SelectedNoteContext(page.getId(), page.getTitle(), page.getContent(), attachments));
         }
     }
     conversation.setPages(authorizedPages);
 
-    // Load last 20 messages as history
-    List<ChatMessage> history = chatMessageRepository
-        .findByConversationIdOrderByCreatedDateAsc(conversation.getId(), PageRequest.of(0, 20));
+    List<RetrievedChunk> retrievedChunks = ragRetrievalService.retrieveRelevantChunks(
+        u.getId(), userMessage, uniquePageIds);
 
-    String aiResponse = aiService.generateResponse(userMessage, contexts, history);
+    // Fetch most recent 20 messages and reverse into chronological order
+    List<ChatMessage> history = new ArrayList<>(chatMessageRepository
+        .findByConversationIdOrderByCreatedDateDescIdDesc(conversation.getId(), PageRequest.of(0, 20)));
+    Collections.reverse(history);
+
+    String aiResponse = aiService.generateResponse(
+        new ChatContext(userMessage, selectedNotes, retrievedChunks, history));
+
     chatMessageRepository.save(new ChatMessage(Role.USER, userMessage, conversation));
     chatMessageRepository.save(new ChatMessage(Role.ASSISTANT, aiResponse, conversation));
     return new ChatResponse(conversation.getId(), aiResponse);
@@ -1153,41 +1204,36 @@ public ChatResponse handleChatWithContext(String userMessage, List<Long> pageIds
 ### How Gemini generates AI responses:
 ```java
 // GeminiServiceImpl.java
-String systemInstruction = """
-    Sen NoteP uygulamasının akıllı asistanısın.
- Kullanıcıya uygun biçimde cevap ver
-    """;
-
 List<Message> messages = new ArrayList<>();
-SystemPromptTemplate systemPromptTemplate = new SystemPromptTemplate(systemInstruction + "\nBağlam:\n" + contextBuilder.toString());
-messages.add(systemPromptTemplate.createMessage());
+messages.add(new SystemMessage(SYSTEM_INSTRUCTION + "\nBağlam:\n" + contextBuilder));
 
-if (history != null && !history.isEmpty()) {
-    for (ChatMessage chatMessage : history) {
-        if (chatMessage.getRole() == Role.USER) {
-            messages.add(new UserMessage(chatMessage.getContent()));
-        } else if (chatMessage.getRole() == Role.ASSISTANT) {
-            messages.add(new AssistantMessage(chatMessage.getContent()));
-        }
+for (ChatMessage chatMessage : chatContext.history()) {
+    if (chatMessage.getRole() == Role.USER) {
+        messages.add(new UserMessage(chatMessage.getContent()));
+    } else if (chatMessage.getRole() == Role.ASSISTANT) {
+        messages.add(new AssistantMessage(chatMessage.getContent()));
     }
 }
 
-UserMessage userMediaMessage = new UserMessage(userMessage);
-if (!mediaList.isEmpty()) {
-    userMediaMessage.getMedia().addAll(mediaList);
-}
-messages.add(userMediaMessage);
+UserMessage currentUserMessage = UserMessage.builder()
+    .text(chatContext.userMessage())
+    .media(mediaList)
+    .build();
+messages.add(currentUserMessage);
 
 Prompt prompt = new Prompt(messages);
 return chatModel.call(prompt).getResult().getOutput().getText();
 ```
 
-### Page repository query for chat access:
+### Page repository queries for chat access (Many-to-Many groups + JOIN FETCH):
 ```java
 // PageRepository.java
-@Query("SELECT p FROM Page p LEFT JOIN p.group g LEFT JOIN g.members m "
-        + "WHERE p.id = :pageId AND (p.user.id = :userId OR m.id = :userId)")
-Optional<Page> findByIdAndUserOrGroupMember(@Param("pageId") Long pageId, @Param("userId") Long userId);
+@Query("SELECT DISTINCT p FROM Page p "
+        + "LEFT JOIN FETCH p.attachments "
+        + "LEFT JOIN p.groups g "
+        + "LEFT JOIN g.members m "
+        + "WHERE p.id IN :pageIds AND (p.user.id = :userId OR m.id = :userId)")
+List<Page> findAllAuthorizedWithAttachments(@Param("pageIds") Collection<Long> pageIds, @Param("userId") Long userId);
 ```
 
 ---
@@ -1218,11 +1264,13 @@ All errors handled by `GlobalExceptionHandler` follow this JSON pattern (status 
 - "Kullanıcı güncelleme başarılı." → User update successful (200)
 - "Not oluşturma başarılı." → Note created successfully (200)
 - "Not başarıyla gruba dahil edildi." → Note successfully added to group (200)
-- "Not gruptan cıkarıldı." → Note removed from group (200)
+- "Not belirtilen gruptan çıkarıldı." → Note removed from specific group (200)
+- "Not tüm gruplardan çıkarıldı." → Note removed from all groups (200)
 - "Silme işlemi başarılı." → Deletion successful (200)
 - "Grup Olusturma Basarılı!" → Group creation successful (200)
 - "Gruba Katılım Basarılı!" → Successfully joined group (200)
 - "Ayrılma işlemi başarılı." → Left/quit group successfully (200)
+- "Grup şifresi başarıyla güncellendi." → Group password reset/updated by group owner (200)
 - "This User Already Existed." → Duplicate email on registration (400)
 - "Hatalı şifre ya da e-posta!" → Wrong password on login (400)
 - "User not found" → User not found (404)
@@ -1279,7 +1327,8 @@ spring.servlet.multipart.max-request-size=15MB
 spring.ai.google.genai.api-key=${GOOGLE_GENAI_API_KEY:}
 spring.ai.google.genai.chat.options.model=gemini-2.5-flash
 spring.ai.google.genai.embedding.api-key=${GOOGLE_GENAI_API_KEY:}
-spring.ai.google.genai.embedding.text.options.model=${GEMINI_EMBEDDING_MODEL:text-embedding-004}
+spring.ai.google.genai.embedding.text.options.model=${GEMINI_EMBEDDING_MODEL:gemini-embedding-001}
+spring.ai.google.genai.embedding.text.options.dimensions=${RAG_EMBEDDING_DIM:768}
 
 # 8. RAG (pgvector) Settings
 notep.rag.enabled=${RAG_ENABLED:true}
@@ -1287,7 +1336,7 @@ notep.rag.embedding-dimension=${RAG_EMBEDDING_DIM:768}
 notep.rag.chunk-size=${RAG_CHUNK_SIZE:1200}
 notep.rag.chunk-overlap=${RAG_CHUNK_OVERLAP:180}
 notep.rag.top-k=${RAG_TOP_K:5}
-notep.rag.similarity-threshold=${RAG_SIMILARITY_THRESHOLD:0.55}
+notep.rag.similarity-threshold=${RAG_SIMILARITY_THRESHOLD:0.45}
 notep.rag.backfill-on-startup=${RAG_BACKFILL_ON_STARTUP:true}
 notep.rag.combine-with-manual=${RAG_COMBINE_WITH_MANUAL:false}
 ```
@@ -1296,10 +1345,10 @@ notep.rag.combine-with-manual=${RAG_COMBINE_WITH_MANUAL:false}
 
 ## 17. TO-DO LIST
 - [x] Implement many-to-many relationship between Page and Group (`group_pages` join table, `PageResponse.groupIds`, `remove-from-group/{groupId}`)
-- [x] Add `Group.owner` (`owner_id`) and `User.conversations` cascade delete integrity
+- [x] Add `Group.owner` (`owner_id`), owner password reset (`PUT /api/groups/{id}/password`), and `User.conversations` cascade delete integrity
 - [x] Fix duplicate variable names (name, email) in repository operations
 - [ ] When user profile info is updated, pages and group components belonging to that user should also be updated (currently only password update is allowed)
-- [x] Security issue: If a user is a group member, they can modify any page by guessing the page ID, regardless of group association *(Fixed via `@PreAuthorize` ownership + membership check and `findByIdAndGroupId`)*
+- [x] Security issue: If a user is a group member, they can modify any page by guessing the page ID, regardless of group association *(Fixed via `@PreAuthorize` ownership + membership check and `findByIdAndGroupsId`)*
 - *See [`PROJE_ANALIZ_VE_YAPILACAKLAR.md`](./PROJE_ANALIZ_VE_YAPILACAKLAR.md) and [`RAG_PLAN.md`](./RAG_PLAN.md) for the complete architectural roadmap.*
 
 ---

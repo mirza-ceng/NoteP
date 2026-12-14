@@ -110,8 +110,8 @@ package "DataAccess" {
     }
 
     interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> {
-        + findByConversationIdOrderByCreatedDateAsc(conversationId: Long, pageable: Pageable): List<ChatMessage>
-        + findByConversationIdOrderByCreatedDateAsc(conversationId: Long): List<ChatMessage>
+        + findByConversationIdOrderByCreatedDateDescIdDesc(conversationId: Long, pageable: Pageable): List<ChatMessage>
+        + findByConversationIdOrderByCreatedDateAscIdAsc(conversationId: Long): List<ChatMessage>
     }
 }
 
@@ -602,13 +602,14 @@ AttachmentMapper --> AttachmentResponse
 AttachmentMapper --> Attachment
 
 User --> Page : has many
-User --> Group : has many
+User --> Group : member of many
 User --> Conversation : has many
-Group --> Page : has many
-Group --> User : has many
+Group --> User : owned by (owner_id)
+Group --> Page : has many (group_pages)
+Group --> User : has many (group_members)
 
 Page --> User : belongs to
-Page --> Group : belongs to
+Page --> Group : shared in many (group_pages)
 Page --> Attachment : has many
 Page --> Conversation : referenced in many
 Attachment --> Page : belongs to
@@ -712,14 +713,15 @@ Page endpointleri:
           "id": 1,
           "title": "Not basligi",
           "content": "Not icerigi",
-          "groupId": 2,
+          "groupIds": [2],
           "ownerId": 1,
-          "ownerName": "Ali"
+          "ownerName": "Ali",
+          "attachments": []
         }
       ]
 
   PUT /api/pages/{id}
-    Auth: gerekli
+    Auth: gerekli (yalnizca not sahibi)
     Path parametreleri:
       id: guncellenecek not id
     Body:
@@ -730,54 +732,67 @@ Page endpointleri:
     Basarili cevap:
       { "message": "Update basarili." }
     Olasi hata:
-      Page not found
+      403 Access Denied (sahip degilse veya not yoksa)
 
   DELETE /api/pages/{id}
-    Auth: gerekli
+    Auth: gerekli (yalnizca not sahibi)
     Path parametreleri:
       id: silinecek not id
     Basarili cevap:
       { "message": "Silme islemi basarili." }
     Olasi hata:
-      GUVENLIK IHLALI: Baskasina ait bir notu silemezsiniz!
+      403 Access Denied (sahip degilse)
 
   PUT /api/pages/{pageId}/add-to-group/{groupId}
-    Auth: gerekli
+    Auth: gerekli (not sahibi + hedef grup uyesi)
     Path parametreleri:
       pageId: gruba eklenecek not id
       groupId: hedef grup id
     Basarili cevap:
       { "message": "Not basariyla gruba dahil edildi." }
-    Olasi hatalar:
-      Page is not exist or You are not owner.
-      Group is not found.
-      You are not member of this group!
+    Aciklama:
+      Coklu grup paylasimi desteklenir; diger gruplardaki paylasimi bozulmaz.
+    Olasi hata:
+      403 Access Denied (not sahibi veya grup uyesi degilse)
 
-  PUT /api/pages/{pageId}/remove-from-group
-    Auth: gerekli
+  PUT /api/pages/{pageId}/remove-from-group/{groupId}
+    Auth: gerekli (yalnizca not sahibi)
     Path parametreleri:
       pageId: gruptan cikarilacak not id
+      groupId: cikarilacak hedef grup id
     Basarili cevap:
-      { "message": "Not gruptan cikarildi." }
+      { "message": "Not belirtilen gruptan cikarildi." }
+    Aciklama:
+      Notu yalnizca belirtilen gruptan cikarir; diger gruplardaki paylasimi devam eder.
+    Olasi hata:
+      403 Access Denied (sahip degilse)
+
+  PUT /api/pages/{pageId}/remove-from-group
+    Auth: gerekli (yalnizca not sahibi)
+    Path parametreleri:
+      pageId: tum gruplardan cikarilacak not id
+    Basarili cevap:
+      { "message": "Not tum gruplardan cikarildi." }
     Olasi hatalar:
-      Page doesn't have a group
-      You are not member of this group!
+      403 Access Denied (sahip degilse)
+      400 Page doesn't have a group
 
   POST /api/pages/{pageId}/attachments
-    Auth: gerekli
+    Auth: gerekli (yalnizca not sahibi)
     Content-Type: multipart/form-data (field: file)
     Basarili cevap:
       { "id": 1, "fileName": "...", "fileUrl": "...", "fileType": "...", "fileSize": 1024, "createdTime": "..." }
     Olasi hata:
-      Not bulunamadi veya bu islem icin yetkiniz yok.
+      403 Access Denied (sahip degilse)
 
   DELETE /api/pages/{pageId}/attachments/{attachmentId}
-    Auth: gerekli
+    Auth: gerekli (yalnizca not sahibi)
     Basarili cevap:
       { "message": "Dosya Silme Basarili" }
     Olasi hatalar:
-      Dosya Bulunamadi.
-      Bu dosya belirtilen nota ait degil!
+      403 Access Denied
+      404 Dosya bulunamadi
+      400 Bu dosya belirtilen nota ait degil!
 
 Group endpointleri:
   POST /api/groups/create
@@ -799,6 +814,8 @@ Group endpointleri:
         {
           "id": 1,
           "name": "Grup adi",
+          "ownerId": 1,
+          "ownerName": "Ali",
           "members": [
             {
               "id": 1,
@@ -812,31 +829,33 @@ Group endpointleri:
               "id": 1,
               "title": "Not basligi",
               "content": "Not icerigi",
-              "groupId": 1,
+              "groupIds": [1],
               "ownerId": 1,
-              "ownerName": "Ali"
+              "ownerName": "Ali",
+              "attachments": []
             }
           ]
         }
       ]
 
   GET /api/groups/{id}
-    Auth: gerekli
+    Auth: gerekli (yalnizca grup uyesi)
     Path parametreleri:
       id: goruntulenecek grup id
     Basarili cevap:
       {
         "id": 1,
         "name": "Grup adi",
+        "ownerId": 1,
+        "ownerName": "Ali",
         "members": [],
         "pages": []
       }
-    Olasi hatalar:
-      Grup Bulunamadi!
-      GUVENLIK IHLALI: Uyesi olmadiginiz bir grubun icerigini goremezsiniz!
+    Olasi hata:
+      403 Access Denied (grup uyesi degilse)
 
   GET /api/groups/{id}/pages
-    Auth: gerekli
+    Auth: gerekli (yalnizca grup uyesi)
     Path parametreleri:
       id: sayfalari goruntulenecek grup id
     Basarili cevap:
@@ -845,24 +864,25 @@ Group endpointleri:
           "id": 1,
           "title": "Not basligi",
           "content": "Not icerigi",
-          "groupId": 1,
+          "groupIds": [1],
           "ownerId": 1,
-          "ownerName": "Ali"
+          "ownerName": "Ali",
+          "attachments": []
         },
         {
           "id": 3,
           "title": "Diger not",
           "content": "Gruptaki baska bir uyenin notu",
-          "groupId": 1,
+          "groupIds": [1],
           "ownerId": 2,
-          "ownerName": "Ayse"
+          "ownerName": "Ayse",
+          "attachments": []
         }
       ]
-    Olasi hatalar:
-      Grup Bulunamadi!
-      GUVENLIK IHLALI: Uyesi olmadiginiz bir grubun sayfalarini goremezsiniz!
+    Olasi hata:
+      403 Access Denied (grup uyesi degilse)
     Aciklama:
-      Bu endpoint gruptaki TUM uyelerin sayfalarini getirir (sadece sayfalar, grup detayi olmadan).
+      Bu endpoint gruptaki TUM uyelerin o gruba paylastigi sayfalari getirir.
       Kullanici once GET /api/groups/my-groups ile grup listesini alir, bir gruba tikladiginda bu endpoint ile o grubun sayfalarini goruntuler.
 
   POST /api/groups/join
@@ -899,7 +919,7 @@ Group endpointleri:
       400 Validation error (min 4 - max 100 karakter)
 
   PUT /api/groups/{id}/pages/{pageId}
-    Auth: gerekli
+    Auth: gerekli (grup uyesi + not sahibi)
     Path parametreleri:
       id: grup id
       pageId: guncellenecek sayfa id
@@ -910,18 +930,19 @@ Group endpointleri:
       }
     Basarili cevap:
       { "message": "Update basarili." }
-    Olasi hata:
-      You are not member of this group!
+    Olasi hatalar:
+      403 Access Denied (grup uyesi veya not sahibi degilse)
+      404 Page not found! (not o gruba paylasilmamissa)
 
-AI Chat endpointleri (coklu mesaj destekli):
+AI Chat endpointleri (coklu mesaj + pgvector RAG destekli):
   POST /api/chat
     Auth: gerekli
-    Body (yeni sohbet):
+    Body (yeni sohbet - otomatik RAG modu):
       {
-        "message": "Notlar hakkinda ne dusunuyorsun?",
-        "pageIds": [1, 2, 3]
+        "message": "Veritabani odevinin teslim tarihi neydi?",
+        "pageIds": []
       }
-    Body (mevcut sohbete devam):
+    Body (mevcut sohbete devam - secili notlara odaklanma modu):
       {
         "message": "Peki ikinci notta ne anlatilmis?",
         "pageIds": [1, 2, 3],
@@ -930,11 +951,11 @@ AI Chat endpointleri (coklu mesaj destekli):
     Basarili cevap:
       { "conversationId": 42, "response": "AI tarafindan olusturulan yanit..." }
     Aciklama:
-      pageIds alani istege baglidir. Bos liste gonderilirse AI genel sohbet yurutur.
+      pageIds alani istege baglidir. Bos/null gonderilirse pgvector RAG otomatik olarak kullanicinin kisisel ve grup notlarinda anlamsal arama yapar (gemini-embedding-001, threshold=0.45).
+      pageIds dolu gonderilirse (varsayilan combine-with-manual=false) yalnizca secilen notlara ve multimodal/metin eklerine odaklanir.
       conversationId alani istege baglidir. Bos gonderilirse yeni oturum olusturulur.
-      Son 20 mesaj AI'a gecmis olarak iletilir.
-      Kullanici kendi notlarina veya uyesi oldugu gruptaki notlara danisabilir.
-      Dosya URL'leri multimodal olarak Gemini'ye gonderilir.
+      En son 20 mesaj (DescIdDesc + reverse) AI'a kronolojik gecmis olarak iletilir.
+      Gorsel/PDF ekleri multimodal Media, duz metin (.txt/.md/.csv/.json) ekleri metin olarak Gemini'ye gonderilir.
 
   GET /api/chat/conversations
     Auth: gerekli
@@ -978,6 +999,8 @@ Validation notlari:
   - GroupRequest:
     name zorunlu
     password zorunlu
+  - GroupPasswordUpdateRequest:
+    password zorunlu, min 4, max 100
   - JoinRequest:
     groupName zorunlu
     password zorunlu
@@ -1019,7 +1042,7 @@ id parametreli endpointleri gözden geçir: join endpointi düzeltildi, /join/{i
 repository işlemlerinde aynı isimli değişkenler birden fazla bulunmasın(name,email) ✅
 attachment eklendi ✅
 !!! GUVENLIK SORUNU!!!
- Eger istegi atan kullanıcı grup uyesi ise gruba bakılmaksızın istedigi herhangi bir page in ıd sini tahmin ederek degiştirebiliyor ✅ (@PreAuthorize + findByIdAndGroupId ile cozuldu)
+ Eger istegi atan kullanıcı grup uyesi ise gruba bakılmaksızın istedigi herhangi bir page in ıd sini tahmin ederek degiştirebiliyor ✅ (@PreAuthorize + findByIdAndGroupsId ile cozuldu)
 
 pageDto ları güncelle (attachment a göre) ✅
 env variable düzenlemelerini tamamla --application properties düzenle ✅ (application-local.properties + dev/prod profilleri)

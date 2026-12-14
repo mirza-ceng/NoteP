@@ -1,6 +1,6 @@
 # NoteP – AI Modülü Analiz Raporu ve RAG Yol Haritası
 
-> **Durum Notu (Güncel):** Bu dokümanda planlanan **Aşama 0 (kusur kapatma)** ile **Aşama 1–5 (pgvector şeması, `TextChunker`, asenkron indeksleme, tenant filtreli retrieval, `ChatContext` arayüzü ve `combine-with-manual` ayarı)** kodlanıp birim testleriyle (`18/18`) doğrulandı. Güncel kurulum ve ayar detayları için [`README.md`](./README.md) ve [`PROJE_ANALIZ_VE_YAPILACAKLAR.md`](./PROJE_ANALIZ_VE_YAPILACAKLAR.md) dosyalarına bakınız.
+> **Durum Notu (Güncel):** Bu dokümanda planlanan **Aşama 0 (kusur kapatma)** ile **Aşama 1–5 (`pgvector` şeması, `TextChunker`, `gemini-embedding-001` ile asenkron indeksleme, `group_pages` + `group_members` çoklu grup destekli tenant filtreli retrieval, `0.45` benzerlik eşiği, `ChatContext` arayüzü ve `combine-with-manual` ayarı)** kodlanıp birim testleriyle (`22/22`) doğrulandı. Güncel kurulum ve mimari detaylar için [`README.md`](../README.md), [`AI_CHAT_MIMARISI.md`](./AI_CHAT_MIMARISI.md) ve [`PROJE_ANALIZ_VE_YAPILACAKLAR.md`](./PROJE_ANALIZ_VE_YAPILACAKLAR.md) dosyalarına bakınız.
 >
 > **Amaç:** NoteP projesinin mevcut AI (chat) mimarisinin mevcut durumunu ve kusurlarını özetlemek, ardından eklenmesi planlanan **RAG** (Retrieval-Augmented Generation) mimarisi için adım adım yol haritası sunmak.
 > **Kapsam:** `ChatController` → `ChatService` → `IAiService` → `GeminiServiceImpl`, ilgili entity/repository'ler, konfigürasyon ve mevcut dokümanlar (AI_CHAT_MIMARISI.md, IS_MANTIGI.md) incelenmiştir.

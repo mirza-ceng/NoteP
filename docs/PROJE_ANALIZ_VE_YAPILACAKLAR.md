@@ -1,18 +1,18 @@
 # NoteP – Proje Analizi ve Yapılacaklar Rehberi
 
-> **Tarih:** 2026-12-11
-> **Branch:** `AddFileStorage` (son commit: `ad7343d` – `2026-08-20`)
-> **Amaç:** Projenin güncel durumunu, yarım kalan geliştirmeleri, mimari/güvenlik kusurlarını öncelik ve konularına göre gruplayarak takip edilebilir bir yapılacaklar rehberi oluşturmak.
+> **Tarih:** 2026-12-14 (Güncellendi)
+> **Branch:** `AddFileStorage` (son commit: `84e1813`)
+> **Amaç:** Projenin ilk analiz durumunu, giderilen mimari/güvenlik kusurlarını ve tamamlanan fazları (`Faz 1–4` + `N:M Grup Paylaşımı` + `Grup Şifre Sıfırlama`) tek bir takip rehberinde tutmak.
 
 ---
 
 ## 1. Güncel Durum Özeti
 
-* **Teknoloji Yığını:** Spring Boot 3.3.4, Java 21, Spring Security + JWT (`jjwt 0.12.5`), Spring Data JPA (Lokal MySQL / Render PostgreSQL), Supabase S3 (`aws-sdk-s3`), Spring AI `1.1.0-M3` (Google Gemini 2.5 Flash).
-* **Branch Durumu:** Dosya depolama (S3), AI Chat ve çoklu sohbet geçmişi (`Conversation` / `ChatMessage`) özellikleri `AddFileStorage` branch'inde geliştirilmiş; henüz `main` ile birleştirilmemiş.
-* **Commitlenmemiş (Staged) 13 Dosya:** Son çalışmada iki iş yarım bırakılmış:
-  1. **Yetkilendirme Refactoring'i (Yarım ve şu an uygulamayı bozar):** `SecurityContextUtil`, `AppSecurity` ve `@EnableMethodSecurity` eklenerek `PageService` ve `GroupService` metotları `@PreAuthorize` yapısına geçirilmeye başlanmış ancak yarım bırakılmış.
-  2. **RAG Planı:** `RAG_PLAN.md` oluşturulmuş, kodlamaya henüz geçilmemiş.
+* **Teknoloji Yığını:** Spring Boot 3.3.4, Java 21, Spring Security + JWT (`jjwt 0.12.5`), Spring Data JPA + Spring JDBC (`PostgreSQL + pgvector` / Lokal MySQL fallback), Supabase S3 (`aws-sdk-s3`), Spring AI `1.1.0-M3` (Google Gemini 2.5 Flash + `gemini-embedding-001`).
+* **Branch Durumu:** `Faz 1–4`, `Page ↔ Group` çoklu grup (`N:M`) mimarisi, grup kurucusu (`Group.owner`) ve grup şifresi sıfırlama (`PUT /api/groups/{id}/password`) geliştirmeleri `AddFileStorage` branch'inde tamamlandı (`22/22` birim testi başarılı); kullanıcı talebi doğrultusunda henüz `main` ile birleştirilmedi.
+* **İlk Analizdeki Yarım İşlerin Akıbeti (Tamamlandı):**
+  1. **Yetkilendirme Refactoring'i:** `SecurityContextUtil`, `AppSecurity` (`isPageOwner`, `isGroupMember`, `isGroupOwner`) ve `@PreAuthorize` yapısı tamamlandı.
+  2. **RAG Planı (`RAG_PLAN.md`):** `com.example.demo.Rag` paketi altında uçtan uca kodlandı (`gemini-embedding-001`, `768` boyut, `0.45` eşik).
 
 ---
 
@@ -156,12 +156,12 @@ Uygulamayı çalıştırmadan önce mutlaka çözülmesi gereken, staged dosyala
 ### G. Test, Kod Kalitesi & Proje Temizliği (P3 – Düşük)
 
 - [x] **[P3] Temel birim ve güvenlik testlerini yaz**
-  * **Dosyalar:** `SecurityComponentsTest.java`, `ChatServiceTest.java`, `GeminiServiceImplTest.java`, `UserAndExceptionHandlingTest.java`
-  * **Çözüm:** `AppSecurity`, `SecurityContextUtil`, `ChatService` (batch yetki + yeni sohbet `conversationId`), `GeminiServiceImpl` (MIME çözümleme, `{...}` kod blokları, bağlam bütçesi), `UserService.register` ve `GlobalExceptionHandler` (403/404/400) için Mockito birim testleri eklendi.
+  * **Dosyalar:** `SecurityComponentsTest.java`, `ChatServiceTest.java`, `GeminiServiceImplTest.java`, `UserAndExceptionHandlingTest.java`, `RagModuleTest.java`, `GroupAndPageRelationTest.java`
+  * **Çözüm:** `AppSecurity` (`isGroupOwner` dahil), `SecurityContextUtil`, `ChatService` (batch yetki, yeni sohbet `conversationId`, `DescIdDesc` + reverse son 20 mesaj), `GeminiServiceImpl` (MIME çözümleme, `{...}` kod blokları, bağlam bütçesi), `RagModuleTest` (`TextChunker`, `RagRetrievalService`, `RagIndexingService`), `GroupAndPageRelationTest` (`N:M` grup paylaşımı, grup kurucusu şifre sıfırlama) ve `GlobalExceptionHandler` için toplam `22` birim testi eklendi.
 
 - [ ] **[P3] Kök dizindeki geçici dosyaları temizle**
-  * **Dosyalar:** `deps.txt`, `query`, `response.txt`
-  * **Çözüm:** Gereksizse sil ve gerekirse `.gitignore`'a ekle.
+  * **Dosyalar:** `deps.txt`, `query` (`response.txt` silindi ve dokümanlar `docs/` klasörüne taşındı)
+  * **Çözüm:** Gereksizse kalan geçici dosyaları sil ve gerekirse `.gitignore`'a ekle.
 
 - [ ] **[P3] Paket isimlendirmesini Java standartlarına çek (opsiyonel büyük refactor)**
   * **Sorun:** `Bussiness` (yazım hatası + büyük harf), `Controllers`, `DataAccess`, `DTOs`, `Entities`, `AuthenticationElements`, `ExceptionHandling`.
@@ -216,9 +216,10 @@ Aşağıdaki maddeler dışarıdan bakıldığında "kusur" veya "standart dış
 5. `GeminiServiceImpl` prompt (`SystemMessage`), MIME tipi, düz metin okuma ve bağlam bütçesi iyileştirmelerini uygula. *(Tamamlandı)*
 6. Temel birim/güvenlik testlerini yaz. *(Tamamlandı — İstek üzerine `AddFileStorage` branch'i `main` ile birleştirilmedi)*
 
-### Faz 4 – RAG Mimarisi (P3 / Yeni Özellik) ✅ *Kod & Test Altyapısı Tamamlandı (DB bağlantı geçişi bekliyor)*
-* [`RAG_PLAN.md`](./RAG_PLAN.md) kapsamındaki tüm RAG katmanları kodlandı:
+### Faz 4 – RAG Mimarisi & Domain Geliştirmeleri ✅ *Tamamlandı*
+* [`RAG_PLAN.md`](./RAG_PLAN.md) kapsamındaki tüm RAG katmanları ve ek domain geliştirmeleri kodlandı:
   - [x] `docker-compose.yml` (`pgvector/pgvector:pg16`), `RagProperties` ve `PgVectorSchemaInitializer` (`vector` eklentisi + `document_chunk` tablosu + HNSW indeksi; MySQL üzerindeyken çökmeden güvenli fallback).
-  - [x] Anlam bütünlüğünü koruyan `TextChunker`, `DocumentChunkRepository` ve `@TransactionalEventListener(AFTER_COMMIT)` + `@Async` tabanlı `RagIndexingService` (`PageService` / `GroupService` create/update/delete/group değişimi + başlangıç backfill desteği).
-  - [x] Tenant filtreli (`user_id` + `group_members`) top-K kosinüs benzerliği araması (`RagRetrievalService`), varsayılan `notep.rag.combine-with-manual=false` (elle `pageIds` seçiliyken 0 ekstra RAG tokenı), birleşik `ChatContext` akışı ve `18/18` birim testi (`RagModuleTest` dahil).
-  - [ ] **Kalan tek adım (DB Konfigürasyonu):** Lokal / prod veritabanı bağlantısını PostgreSQL (`pgvector`) olarak aktif etmek.
+  - [x] `spring-ai-starter-model-google-genai-embedding` (`gemini-embedding-001`, `768` boyut), anlam bütünlüğünü koruyan `TextChunker`, `DocumentChunkRepository` ve `@TransactionalEventListener(AFTER_COMMIT)` + `@Async` tabanlı `RagIndexingService` (`PageIndexEvent` `UPSERT`/`DELETE` + başlangıç backfill desteği).
+  - [x] Çoklu grup (`group_pages` + `group_members`) ve sahip (`user_id`) filtreli top-K kosinüs benzerliği araması (`RagRetrievalService`, `similarity-threshold=0.45`), varsayılan `notep.rag.combine-with-manual=false`, son 20 sohbet mesajının `DescIdDesc` + `Collections.reverse` ile doğru sıralanması, halüsinasyon önleme kuralı (#5) ve `ChatContext` akışı.
+  - [x] `Page ↔ Group` ilişkisinin `@ManyToMany` (`group_pages`, `PageResponse.groupIds`, `PUT /api/pages/{pageId}/remove-from-group/{groupId}`) yapısına yükseltilmesi, `Group.owner` (`owner_id`) eklenmesi ve grup kurucusuna özel grup şifresi sıfırlama uç noktası (`PUT /api/groups/{id}/password`), toplam `22/22` birim testi.
+  - [ ] **Opsiyonel Üretim/Lokal Adımı:** RAG vektör aramasını kullanmak için çalışma ortamında `DB_URL` ve `DB_DIALECT` değerlerini PostgreSQL (`pgvector`) olarak aktif etmek.

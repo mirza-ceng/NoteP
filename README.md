@@ -7,15 +7,15 @@ NoteP, Spring Boot ile geliştirilmiş JWT tabanlı bir not, grup yönetimi ve y
 - Kullanıcı kaydı ve girişi (BCrypt parola hashleme + JWT kimlik doğrulama)
 - `@EnableMethodSecurity` ve `@PreAuthorize` tabanlı bildirimli (declarative) sahiplik / grup üyeliği yetkilendirmesi
 - Kişisel not oluşturma, listeleme, güncelleme ve silme
-- Parola korumalı grup oluşturma, gruba katılma ve gruptan ayrılma
-- Notları gruba ekleme/çıkarma (grup üyeleri gruptaki notları okuyabilir; yalnızca not sahibi kendi notunu güncelleyebilir)
+- Parola korumalı grup oluşturma, gruba katılma, gruptan ayrılma ve grup kurucusu tarafından grup şifresi sıfırlama/güncelleme
+- Notları birden fazla gruba ekleme/çıkarma (`N:M` paylaşım; grup üyeleri gruptaki notları okuyabilir, yalnızca not sahibi kendi notunu güncelleyebilir)
 - Notlara dosya (attachment) yükleme ve silme (Supabase S3 uyumlu depolama)
 - Bean Validation (`@Valid`) ve ayrıştırılmış HTTP hata kodları (`400` / `401` / `403` / `404` / `500`)
 - Swagger / OpenAPI 3 dokümantasyonu (Bearer JWT destekli)
 - **Google Gemini 2.5 Flash ile akıllı sohbet:**
   - Çoklu mesaj (**multi-turn**) sohbet geçmişi (`Conversation` / `ChatMessage`, son 20 mesaj bağlamı)
   - Multimodal ek dosya analizi (görseller, PDF'ler ve düz metin ekleri)
-  - **PostgreSQL `pgvector` tabanlı RAG:** Kişisel ve üye olunan grup notlarının asenkron parçalanıp (`TextChunker`) embed edilmesi (`text-embedding-004`) ve tenant filtreli kosinüs benzerliği araması
+  - **PostgreSQL `pgvector` tabanlı RAG:** Kişisel ve üye olunan grup notlarının asenkron parçalanıp (`TextChunker`) embed edilmesi (`gemini-embedding-001`) ve tenant filtreli kosinüs benzerliği araması
 
 ## Teknolojiler
 
@@ -25,7 +25,7 @@ NoteP, Spring Boot ile geliştirilmiş JWT tabanlı bir not, grup yönetimi ve y
 - Spring Security + JJWT 0.12.5 (`STATELESS` JWT)
 - Spring Data JPA / Hibernate + Spring JDBC (`NamedParameterJdbcTemplate`)
 - PostgreSQL (+ `pgvector` eklentisi) / MySQL (lokal geçiş desteği)
-- Spring AI 1.1.0-M3 (Google Gemini 2.5 Flash & `text-embedding-004`)
+- Spring AI 1.1.0-M3 (Google Gemini 2.5 Flash & `gemini-embedding-001`)
 - AWS SDK S3 v2 (Supabase S3 uyumlu API)
 - Springdoc OpenAPI 2.6.0 / Swagger UI
 - Lombok, JUnit 5, Mockito, Docker Compose, Maven Wrapper
@@ -82,7 +82,8 @@ spring.servlet.multipart.max-request-size=15MB
 spring.ai.google.genai.api-key=${GOOGLE_GENAI_API_KEY:}
 spring.ai.google.genai.chat.options.model=gemini-2.5-flash
 spring.ai.google.genai.embedding.api-key=${GOOGLE_GENAI_API_KEY:}
-spring.ai.google.genai.embedding.text.options.model=${GEMINI_EMBEDDING_MODEL:text-embedding-004}
+spring.ai.google.genai.embedding.text.options.model=${GEMINI_EMBEDDING_MODEL:gemini-embedding-001}
+spring.ai.google.genai.embedding.text.options.dimensions=${RAG_EMBEDDING_DIM:768}
 
 # 6. RAG (pgvector) Ayarları
 notep.rag.enabled=${RAG_ENABLED:true}
@@ -90,7 +91,7 @@ notep.rag.embedding-dimension=${RAG_EMBEDDING_DIM:768}
 notep.rag.chunk-size=${RAG_CHUNK_SIZE:1200}
 notep.rag.chunk-overlap=${RAG_CHUNK_OVERLAP:180}
 notep.rag.top-k=${RAG_TOP_K:5}
-notep.rag.similarity-threshold=${RAG_SIMILARITY_THRESHOLD:0.55}
+notep.rag.similarity-threshold=${RAG_SIMILARITY_THRESHOLD:0.45}
 notep.rag.backfill-on-startup=${RAG_BACKFILL_ON_STARTUP:true}
 notep.rag.combine-with-manual=${RAG_COMBINE_WITH_MANUAL:false}
 ```
@@ -102,10 +103,10 @@ notep.rag.combine-with-manual=${RAG_COMBINE_WITH_MANUAL:false}
 | `notep.rag.enabled` | `RAG_ENABLED` | `true` | RAG indeksleme ve vektör araması ana anahtarı |
 | `notep.rag.combine-with-manual` | `RAG_COMBINE_WITH_MANUAL` | `false` | `false` iken kullanıcı elle `pageIds` seçtiğinde RAG atlanır (0 ekstra token); `pageIds` boşken RAG otomatik devreye girer |
 | `notep.rag.top-k` | `RAG_TOP_K` | `5` | Sorgu başına getirilecek en fazla ilgili parça (chunk) sayısı |
-| `notep.rag.similarity-threshold` | `RAG_SIMILARITY_THRESHOLD` | `0.55` | Minimum kosinüs benzerlik eşiği (`0.0–1.0`); ilgisiz sorularda gereksiz bağlam eklenmesini önler |
+| `notep.rag.similarity-threshold` | `RAG_SIMILARITY_THRESHOLD` | `0.45` | Minimum kosinüs benzerlik eşiği (`0.0–1.0`); ilgisiz sorularda gereksiz bağlam eklenmesini önler |
 | `notep.rag.chunk-size` | `RAG_CHUNK_SIZE` | `1200` | Parça başına hedef maksimum karakter uzunluğu |
 | `notep.rag.chunk-overlap` | `RAG_CHUNK_OVERLAP` | `180` | Ardışık parçalar arasındaki örtüşme (karakter) |
-| `notep.rag.embedding-dimension` | `RAG_EMBEDDING_DIM` | `768` | Embedding vektör boyutu (`text-embedding-004` için `768`) |
+| `notep.rag.embedding-dimension` | `RAG_EMBEDDING_DIM` | `768` | Embedding vektör boyutu (`gemini-embedding-001` için `768`) |
 | `notep.rag.backfill-on-startup` | `RAG_BACKFILL_ON_STARTUP` | `true` | Uygulama açılışında henüz indekslenmemiş mevcut notları arka planda indeksler |
 
 ### Yerel Gizli Anahtar Dosyası (`application-local.properties` örneği)
@@ -199,6 +200,7 @@ Diğer tüm uç noktalar (`/api/auth/me` ve `/api/auth/update` dahil) `Authoriza
 | GET | `/api/groups/{id}` | Grup detayını getirme (yalnızca grup üyesi) |
 | POST | `/api/groups/join` | Grup adı + parola ile katılma |
 | DELETE | `/api/groups/{id}` | Gruptan ayrılma |
+| PUT | `/api/groups/{id}/password` | Grup şifresini sıfırlama / güncelleme (yalnızca grup kurucusu) |
 | GET | `/api/groups/{id}/pages` | Gruptaki tüm notları listeleme (salt-okunur) |
 | PUT | `/api/groups/{id}/pages/{pageId}` | Gruptaki kendi notunu güncelleme (grup üyesi + not sahibi) |
 
@@ -229,7 +231,7 @@ Diğer tüm uç noktalar (`/api/auth/me` ve `/api/auth/update` dahil) `Authoriza
 Birim testlerini çalıştırmak için:
 
 ```bash
-.\mvnw.cmd test "-Dtest=SecurityComponentsTest,ChatServiceTest,GeminiServiceImplTest,UserAndExceptionHandlingTest,RagModuleTest"
+.\mvnw.cmd test "-Dtest=SecurityComponentsTest,ChatServiceTest,GeminiServiceImplTest,UserAndExceptionHandlingTest,RagModuleTest,GroupAndPageRelationTest"
 ```
 
 ## Proje Yapısı
@@ -254,7 +256,8 @@ src/main/java/com/example/demo
 
 ## İlgili Dokümanlar
 
-- [`PROJECT_DOCUMENTATION.md`](./PROJECT_DOCUMENTATION.md) — Kapsamlı teknik mimari ve API referansı
-- [`AI_CHAT_MIMARISI.md`](./AI_CHAT_MIMARISI.md) — AI Chat ve RAG modülü detaylı mimari açıklaması
-- [`PROJE_ANALIZ_VE_YAPILACAKLAR.md`](./PROJE_ANALIZ_VE_YAPILACAKLAR.md) — Proje analiz raporu ve faz bazlı takip listesi
-- [`RAG_PLAN.md`](./RAG_PLAN.md) — RAG tasarım ve yol haritası notları
+- [`IS_MANTIGI.md`](./IS_MANTIGI.md) — Backend iş kuralları ve Frontend entegrasyon rehberi
+- [`docs/PROJECT_DOCUMENTATION.md`](./docs/PROJECT_DOCUMENTATION.md) — Kapsamlı teknik mimari ve API referansı
+- [`docs/AI_CHAT_MIMARISI.md`](./docs/AI_CHAT_MIMARISI.md) — AI Chat ve RAG modülü detaylı mimari açıklaması
+- [`docs/PROJE_ANALIZ_VE_YAPILACAKLAR.md`](./docs/PROJE_ANALIZ_VE_YAPILACAKLAR.md) — Proje analiz raporu ve faz bazlı takip listesi
+- [`docs/RAG_PLAN.md`](./docs/RAG_PLAN.md) — RAG tasarım ve yol haritası notları

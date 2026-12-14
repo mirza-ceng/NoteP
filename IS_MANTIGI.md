@@ -43,7 +43,7 @@
 | **K2** | **Sabit Profil Kimliği** | Kullanıcı kayıt olduktan sonra yalnızca **parolasını** güncelleyebilir (`name`, `surName`, `eMail` değiştirilemez). |
 | **K3** | **Not Sahipliği** | Her notun tek bir sahibi (`ownerId`) vardır. Notu güncelleme, silme, gruba ekleme/çıkarma ve nota dosya yükleme/silme yetkisi **yalnızca not sahibine** aittir. |
 | **K4** | **Çoklu Grup Paylaşımı (`N:M`)** | Bir not aynı anda **birden fazla gruba** eklenebilir (`groupIds: number[]`) veya hiçbir grupta olmayabilir (`groupIds: []`). Tek bir gruptan çıkarılması diğer gruplardaki paylaşımını etkilemez. |
-| **K5** | **Grup Kurucusu ve Üyelik** | Grubu oluşturan kullanıcı hem grubun kurucusu (`ownerId`) hem de otomatik olarak ilk üyesidir. Diğer kullanıcılar **grup adı (`groupName`) + grup şifresi (`password`)** ile katılır. |
+| **K5** | **Grup Kurucusu, Şifre ve Üyelik** | Grubu oluşturan kullanıcı hem grubun kurucusu (`ownerId`) hem de otomatik olarak ilk üyesidir. Diğer kullanıcılar **grup adı (`groupName`) + grup şifresi (`password`)** ile katılır. Grup şifresini yalnızca grubun kurucusu eski şifre gerekmeden sıfırlayabilir/güncelleyebilir (`PUT /api/groups/{id}/password`). |
 | **K6** | **Grup İçi Salt-Okunur Paylaşım** | Grup üyeleri gruptaki tüm notları ve eklerini **okuyabilir**, ancak başkasının notunu **düzenleyemez veya silemez**. Kullanıcı yalnızca kendi sahibi olduğu notu güncelleyebilir. |
 | **K7** | **Gruptan Ayrılma Güvenliği** | Kullanıcının gruptan ayrılması kendi notlarını silmez. |
 | **K8** | **Not Silme Temizliği** | Bir not silindiğinde hem veritabanı kaydı, hem Supabase S3 üzerindeki tüm ekli dosyaları, hem de AI RAG vektör kayıtları otomatik silinir. |
@@ -379,7 +379,7 @@ export interface ApiErrorResponse {
     "conversationId": null
   }
   ```
-  *Backend ne yapar?* Yeni bir `Conversation` açar, kullanıcının tüm kişisel notları ve üyesi olduğu grupların notları arasında `pgvector` anlamsal araması yapar, en alakalı not parçalarını bulup Gemini 2.5 Flash ile yanıt üretir.
+  *Backend ne yapar?* Yeni bir `Conversation` açar, kullanıcının tüm kişisel notları ve üyesi olduğu grupların notları arasında `pgvector` (`gemini-embedding-001`, `768` boyut, `0.45` benzerlik eşiği) anlamsal araması yapar, en alakalı not parçalarını bulup Gemini 2.5 Flash ile yanıt üretir. *(Not: RAG indeksine notların `title` ve `content` metinleri otomatik dahil edilir; ekli dosyaların analizi için Senaryo B'deki gibi ilgili notun `pageIds` ile seçilmesi gerekir.)*
 
 - **Senaryo B – Mevcut Sohbete Devam + Seçili Notlara Odaklanma Modu (`pageIds` dolu, `conversationId` dolu):**
   ```json
