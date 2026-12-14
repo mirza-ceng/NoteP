@@ -2,6 +2,13 @@
 
 NoteP, Spring Boot ile geliştirilmiş JWT tabanlı bir not, grup yönetimi ve yapay zeka destekli sohbet backend projesidir. Kullanıcı kaydı/girişi, kişisel not yönetimi, parola korumalı gruplar, Supabase S3 dosya ekleri (attachment), Google Gemini 2.5 Flash ile multimodal sohbet ve PostgreSQL `pgvector` tabanlı **RAG (Retrieval-Augmented Generation)** özelliklerini destekler.
 
+## Canlı Demo
+
+- **Web arayüzü:** `https://mirza-ceng.github.io/NoteP_Web/` ([NoteP-Web](https://github.com/mirza-ceng/NoteP_Web))
+- **Swagger (API dokümantasyonu):** `https://notep.onrender.com/swagger-ui/index.html`
+
+> **İlk açılış yavaş olabilir.** Backend, ücretsiz Render planında çalışıyor ve bir süre istek almazsa uykuya geçiyor. Uyku sonrası ilk istek **yaklaşık 1 dakika** sürebilir; sonraki istekler normal hızda yanıt verir.
+
 ## Özellikler
 
 - Kullanıcı kaydı ve girişi (BCrypt parola hashleme + JWT kimlik doğrulama)
