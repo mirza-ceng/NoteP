@@ -11,15 +11,15 @@ public class GroupResponse {
     private String name;
     private Long ownerId;
     private String ownerName;
-    private List<UserResponse> members;
+    private List<GroupMemberResponse> members;
     private List<PageResponse> pages;
 
-    public GroupResponse(Long id, String name, List<UserResponse> members, List<PageResponse> pages) {
+    public GroupResponse(Long id, String name, List<GroupMemberResponse> members, List<PageResponse> pages) {
         this(id, name, null, null, members, pages);
     }
 
     public GroupResponse(Long id, String name, Long ownerId, String ownerName,
-            List<UserResponse> members, List<PageResponse> pages) {
+            List<GroupMemberResponse> members, List<PageResponse> pages) {
         this.id = id;
         this.name = name;
         this.ownerId = ownerId;
@@ -60,11 +60,11 @@ public class GroupResponse {
         this.ownerName = ownerName;
     }
 
-    public List<UserResponse> getMembers() {
+    public List<GroupMemberResponse> getMembers() {
         return members;
     }
 
-    public void setMembers(List<UserResponse> members) {
+    public void setMembers(List<GroupMemberResponse> members) {
         this.members = members;
     }
 

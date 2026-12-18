@@ -5,9 +5,11 @@
 package com.example.demo.DTOs;
 
 import com.example.demo.Entities.Group;
+import com.example.demo.Entities.GroupMember;
 import com.example.demo.Entities.User;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 
@@ -21,7 +23,7 @@ public class GroupMapper implements IMapper<GroupResponse, Group> {
     private final UserMapper userMapper;
     private final PageMapper pageMapper;
 
-    public GroupMapper(PageMapper pageMapper,UserMapper userMapper) {
+    public GroupMapper(PageMapper pageMapper, UserMapper userMapper) {
         this.pageMapper = pageMapper;
         this.userMapper = userMapper;
     }
@@ -32,13 +34,33 @@ public class GroupMapper implements IMapper<GroupResponse, Group> {
         Long ownerId = (owner != null) ? owner.getId() : null;
         String ownerName = (owner != null) ? owner.getName() : null;
 
+        List<GroupMemberResponse> memberResponses = (group.getMemberships() != null)
+                ? group.getMemberships().stream()
+                        .filter(Objects::nonNull)
+                        .filter(m -> m.getUser() != null)
+                        .map(this::toMemberResponse)
+                        .collect(Collectors.toList())
+                : Collections.emptyList();
+
         return new GroupResponse(
                 group.getId(),
                 group.getName(),
                 ownerId,
                 ownerName,
-                userMapper.toResponseList(group.getMembers()),
+                memberResponses,
                 pageMapper.toResponseList(group.getPages())
+        );
+    }
+
+    public GroupMemberResponse toMemberResponse(GroupMember membership) {
+        User u = membership.getUser();
+        return new GroupMemberResponse(
+                u.getId(),
+                u.getName(),
+                u.getSurName(),
+                u.geteMail(),
+                membership.getRole(),
+                membership.getJoinedAt()
         );
     }
 

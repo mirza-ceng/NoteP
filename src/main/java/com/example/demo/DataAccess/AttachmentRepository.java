@@ -19,6 +19,10 @@ import org.springframework.data.repository.query.Param;
  */
 public interface AttachmentRepository extends JpaRepository<Attachment, Long> {
 
-    List<Attachment> findByPageId(Long pageId); 
-    
+    List<Attachment> findByPageId(Long pageId);
+
+    long countByFileUrlAndIdNot(String fileUrl, Long id);
+
+    long countByFileUrlAndPageIdNot(String fileUrl, Long pageId);
+
 }

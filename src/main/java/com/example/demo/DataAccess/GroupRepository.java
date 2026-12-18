@@ -18,11 +18,7 @@ public interface GroupRepository extends JpaRepository<Group, Long> {
 
     Optional<Group> findByName(String name);//groupname
 
-    List<Group> findByMembersId(Long userId);
-
-    boolean existsByIdAndMembersId(Long groupId, Long userId);
-
-    boolean existsByIdAndMembersEMail(Long id, String eMail);
+    List<Group> findByMembershipsUserId(Long userId);
 
     boolean existsByIdAndOwnerEMail(Long id, String eMail);
 }

@@ -7,6 +7,7 @@ package com.example.demo.Entities;
 import jakarta.persistence.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 /**
  *
@@ -28,12 +29,11 @@ public class Group {
     @JoinColumn(name = "owner_id")
     private User owner;
 
-    @ManyToMany
-    @JoinTable(name = "group_members",
-            joinColumns = @JoinColumn(name = "group_id"),
-            inverseJoinColumns = @JoinColumn(name = "user_id")
-    )
-    private List<User> members = new ArrayList<User>();
+    @OneToMany(mappedBy = "group", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<GroupMember> memberships = new ArrayList<>();
+
+    @OneToMany(mappedBy = "group", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<GroupInvite> invites = new ArrayList<>();
     
     @ManyToMany(mappedBy = "groups")
     private List<Page> pages = new ArrayList<>();
@@ -45,6 +45,37 @@ public class Group {
                 page.removeGroup(this);
             }
         }
+    }
+
+    public GroupMember addMember(User user, GroupRole role) {
+        if (user == null) {
+            return null;
+        }
+        for (GroupMember existing : memberships) {
+            User existingUser = existing.getUser();
+            if (existingUser == user || (existingUser != null && existingUser.getId() != null && existingUser.getId().equals(user.getId()))) {
+                return existing;
+            }
+        }
+        GroupMember membership = new GroupMember(this, user, role);
+        memberships.add(membership);
+        return membership;
+    }
+
+    public Optional<GroupMember> findMemberByUserId(Long userId) {
+        if (userId == null) {
+            return Optional.empty();
+        }
+        return memberships.stream()
+                .filter(m -> m.getUser() != null && userId.equals(m.getUser().getId()))
+                .findFirst();
+    }
+
+    public boolean removeMemberByUserId(Long userId) {
+        if (userId == null) {
+            return false;
+        }
+        return memberships.removeIf(m -> m.getUser() != null && userId.equals(m.getUser().getId()));
     }
 
     public Group(String name, String password) {
@@ -95,12 +126,12 @@ public class Group {
         this.password = password;
     }
 
-    public List<User> getMembers() {
-        return members;
+    public List<GroupMember> getMemberships() {
+        return memberships;
     }
 
-    public void setMembers(List<User> members) {
-        this.members = members;
+    public void setMemberships(List<GroupMember> memberships) {
+        this.memberships = memberships;
     }
 
 }

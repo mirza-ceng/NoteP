@@ -92,7 +92,10 @@ public class PageService {
         if (page != null) {
 
             for (Attachment attachment : page.getAttachments()) {
-                storageService.deleteFile(attachment.getFileUrl());
+                boolean referencedElsewhere = attachmentRepository.countByFileUrlAndPageIdNot(attachment.getFileUrl(), pageId) > 0;
+                if (!referencedElsewhere) {
+                    storageService.deleteFile(attachment.getFileUrl());
+                }
             }
         }
 
@@ -120,7 +123,7 @@ public class PageService {
      * @param pageId Gruba eklenecek notun ID'si
      * @param groupId Hedef grubun ID'si
      */
-    @PreAuthorize("@appSecurity.isPageOwner(#pageId,authentication.name) and @appSecurity.isGroupMember(#groupId,authentication.name)")
+    @PreAuthorize("@appSecurity.isPageOwner(#pageId,authentication.name) and @appSecurity.canShareToGroup(#groupId,authentication.name)")
     @Transactional
     public void addToGroup(Long pageId, Long groupId) {
         Page page = pageRepository.findById(pageId).orElseThrow(() -> new RuntimeException("Page not exist."));
@@ -192,9 +195,12 @@ public class PageService {
         if (!attachment.getPage().getId().equals(pageId)) {
             throw new IllegalArgumentException("Bu dosya belirtilen nota ait değil!");
         }
-        storageService.deleteFile(attachment.getFileUrl());
+        boolean referencedElsewhere = attachmentRepository.countByFileUrlAndIdNot(attachment.getFileUrl(), attachment.getId()) > 0;
         page.removeAttachment(attachment);
         attachmentRepository.delete(attachment);
+        if (!referencedElsewhere) {
+            storageService.deleteFile(attachment.getFileUrl());
+        }
 
     }
 }

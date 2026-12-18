@@ -35,8 +35,8 @@ public class User {
     @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Page> pages = new ArrayList<Page>();
 
-    @ManyToMany(mappedBy = "members")
-    private List<Group> groups = new ArrayList<>();
+    @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<GroupMember> groupMemberships = new ArrayList<>();
 
     @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<Conversation> conversations = new ArrayList<>();
@@ -60,12 +60,12 @@ public class User {
     }
 
     
-    public List<Group> getGroups() {
-        return groups;
+    public List<GroupMember> getGroupMemberships() {
+        return groupMemberships;
     }
 
-    public void setGroups(List<Group> groups) {
-        this.groups = groups;
+    public void setGroupMemberships(List<GroupMember> groupMemberships) {
+        this.groupMemberships = groupMemberships;
     }
     
     public List<Page> getPages() {

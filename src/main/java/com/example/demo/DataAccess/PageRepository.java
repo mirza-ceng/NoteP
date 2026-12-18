@@ -27,15 +27,15 @@ public interface PageRepository extends JpaRepository<Page, Long> {
 
     List<Page> findByUserIdAndGroupsId(Long userId, Long groupId);
 
-    @Query("SELECT DISTINCT p FROM Page p LEFT JOIN p.groups g LEFT JOIN g.members m "
-            + "WHERE p.id = :pageId AND (p.user.id = :userId OR m.id = :userId)")
+    @Query("SELECT DISTINCT p FROM Page p LEFT JOIN p.groups g LEFT JOIN g.memberships gm "
+            + "WHERE p.id = :pageId AND (p.user.id = :userId OR gm.user.id = :userId)")
     Optional<Page> findByIdAndUserOrGroupMember(@Param("pageId") Long pageId, @Param("userId") Long userId);
 
     @Query("SELECT DISTINCT p FROM Page p "
             + "LEFT JOIN FETCH p.attachments "
             + "LEFT JOIN p.groups g "
-            + "LEFT JOIN g.members m "
-            + "WHERE p.id IN :pageIds AND (p.user.id = :userId OR m.id = :userId)")
+            + "LEFT JOIN g.memberships gm "
+            + "WHERE p.id IN :pageIds AND (p.user.id = :userId OR gm.user.id = :userId)")
     List<Page> findAllAuthorizedWithAttachments(@Param("pageIds") Collection<Long> pageIds, @Param("userId") Long userId);
 
     @Query("SELECT p FROM Page p JOIN FETCH p.user WHERE p.id = :pageId")

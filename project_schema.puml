@@ -43,8 +43,40 @@ package "Entities" {
         - name: String
         - password: String
         - owner: User
-        - members: List<User>
+        - memberships: List<GroupMember>
+        - invites: List<GroupInvite>
         - pages: List<Page>
+        + addMember(user: User, role: GroupRole): GroupMember
+        + findMemberByUserId(userId: Long): Optional<GroupMember>
+        + removeMemberByUserId(userId: Long): boolean
+    }
+
+    class GroupMember {
+        - id: Long
+        - group: Group
+        - user: User
+        - role: GroupRole
+        - joinedAt: LocalDateTime
+    }
+
+    enum GroupRole {
+        OWNER
+        ADMIN
+        MEMBER
+        VIEWER
+    }
+
+    class GroupInvite {
+        - id: Long
+        - token: String
+        - group: Group
+        - createdBy: User
+        - defaultRole: GroupRole
+        - expiresAt: LocalDateTime
+        - maxUses: Integer
+        - usedCount: int
+        - revoked: boolean
+        - createdAt: LocalDateTime
     }
 
     class Conversation {
@@ -93,14 +125,27 @@ package "DataAccess" {
 
     interface GroupRepository extends JpaRepository<Group, Long> {
         + findByName(name: String): Optional<Group>
-        + findByMembersId(userId: Long): List<Group>
-        + existsByIdAndMembersId(groupId: Long, userId: Long): boolean
-        + existsByIdAndMembersEMail(id: Long, eMail: String): boolean
-        + existsByIdAndOwnerEMail(id: Long, eMail: String): boolean
+        + findByMembershipsUserId(userId: Long): List<Group>
+    }
+
+    interface GroupMemberRepository extends JpaRepository<GroupMember, Long> {
+        + findByGroupIdAndUserId(groupId: Long, userId: Long): Optional<GroupMember>
+        + findByGroupIdAndUserEMail(groupId: Long, eMail: String): Optional<GroupMember>
+        + existsByGroupIdAndUserEMail(groupId: Long, eMail: String): boolean
+        + existsByGroupIdAndUserEMailAndRoleIn(groupId: Long, eMail: String, roles: Collection<GroupRole>): boolean
+        + countByGroupId(groupId: Long): long
+    }
+
+    interface GroupInviteRepository extends JpaRepository<GroupInvite, Long> {
+        + findByToken(token: String): Optional<GroupInvite>
+        + findByIdAndGroupId(id: Long, groupId: Long): Optional<GroupInvite>
+        + findByGroupIdAndRevokedFalseAndExpiresAtAfterOrderByCreatedAtDesc(groupId: Long, now: LocalDateTime): List<GroupInvite>
     }
 
     interface AttachmentRepository extends JpaRepository<Attachment, Long> {
         + findByPageId(pageId: Long): List<Attachment>
+        + countByFileUrlAndIdNot(fileUrl: String, id: Long): long
+        + countByFileUrlAndPageIdNot(fileUrl: String, pageId: Long): long
     }
 
     interface ConversationRepository extends JpaRepository<Conversation, Long> {
@@ -118,10 +163,12 @@ package "DataAccess" {
 package "Bussiness" {
     class AppSecurity <<@Component("appSecurity")>> {
         - pageRepository: PageRepository
-        - groupRepository: GroupRepository
+        - groupMemberRepository: GroupMemberRepository
         + isPageOwner(pageId: Long, userEMail: String): boolean
         + isGroupMember(groupId: Long, userEMail: String): boolean
         + isGroupOwner(groupId: Long, userEMail: String): boolean
+        + hasGroupRole(groupId: Long, userEMail: String, roleNames: String...): boolean
+        + canShareToGroup(groupId: Long, userEMail: String): boolean
     }
 
     class UserService {
@@ -175,7 +222,24 @@ package "Bussiness" {
         + joinGroup(joinRequest: JoinRequest)
         + leaveFromGroup(groupId: Long)
         + updateGroupPassword(groupId: Long, req: GroupPasswordUpdateRequest)
+        + updateMemberRole(groupId: Long, targetUserId: Long, req: GroupRoleUpdateRequest)
+        + kickMember(groupId: Long, targetUserId: Long)
+        + transferOwnership(groupId: Long, newOwnerUserId: Long)
+        + deleteGroup(groupId: Long)
         + updatePageOfGroup(groupId: Long, pageId: Long, pageRequest: PageRequest)
+        + removePageFromGroupByModerator(groupId: Long, pageId: Long)
+        + copyPageFromGroup(groupId: Long, pageId: Long): PageResponse
+    }
+
+    class GroupInviteService {
+        - groupInviteRepository: GroupInviteRepository
+        - groupRepository: GroupRepository
+        - securityContextUtil: SecurityContextUtil
+        - groupMapper: GroupMapper
+        + createInvite(groupId: Long, req: GroupInviteRequest): GroupInviteResponse
+        + getActiveInvites(groupId: Long): List<GroupInviteResponse>
+        + revokeInvite(groupId: Long, inviteId: Long)
+        + joinByInvite(req: JoinByInviteRequest): GroupResponse
     }
 
     interface IStorageService {

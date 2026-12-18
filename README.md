@@ -14,8 +14,9 @@ NoteP, Spring Boot ile geliştirilmiş JWT tabanlı bir not, grup yönetimi ve y
 - Kullanıcı kaydı ve girişi (BCrypt parola hashleme + JWT kimlik doğrulama)
 - `@EnableMethodSecurity` ve `@PreAuthorize` tabanlı bildirimli (declarative) sahiplik / grup üyeliği yetkilendirmesi
 - Kişisel not oluşturma, listeleme, güncelleme ve silme
-- Parola korumalı grup oluşturma, gruba katılma, gruptan ayrılma ve grup kurucusu tarafından grup şifresi sıfırlama/güncelleme
-- Notları birden fazla gruba ekleme/çıkarma (`N:M` paylaşım; grup üyeleri gruptaki notları okuyabilir, yalnızca not sahibi kendi notunu güncelleyebilir)
+- Parola korumalı grup oluşturma, rol/yetki sistemi (`OWNER`, `ADMIN`, `MEMBER`, `VIEWER`), üye rolü güncelleme, üye atma (kick), kuruculuk devri (`transfer-ownership`), grup şifresi sıfırlama ve grup silme
+- Süreli, kullanım limitli ve iptal edilebilir **QR / Davet Token** sistemi (`GroupInvite`)
+- Notları birden fazla gruba ekleme/çıkarma (`N:M` paylaşım), `OWNER`/`ADMIN` moderasyonu, tüm üyeler için referans sayımlı dosya destekli **Not Kopyalama (Fork)** (başkasının notu hiçbir rol tarafından düzenlenemez/silinemez — **K6**)
 - Notlara dosya (attachment) yükleme ve silme (Supabase S3 uyumlu depolama)
 - Bean Validation (`@Valid`) ve ayrıştırılmış HTTP hata kodları (`400` / `401` / `403` / `404` / `500`)
 - Swagger / OpenAPI 3 dokümantasyonu (Bearer JWT destekli)
@@ -204,14 +205,24 @@ Token eksik, geçersiz veya süresi dolmuşsa **HTTP 401** döner (`{ "error", "
 
 | Method | Endpoint | Açıklama |
 | --- | --- | --- |
-| POST | `/api/groups/create` | Yeni parola korumalı grup oluşturma |
-| GET | `/api/groups/my-groups` | Kullanıcının üyesi olduğu grupları listeleme |
+| POST | `/api/groups/create` | Yeni parola korumalı grup oluşturma (oluşturan `OWNER` olur) |
+| GET | `/api/groups/my-groups` | Kullanıcının üyesi olduğu grupları listeleme (`members[].role` dahil) |
 | GET | `/api/groups/{id}` | Grup detayını getirme (yalnızca grup üyesi) |
-| POST | `/api/groups/join` | Grup adı + parola ile katılma |
-| DELETE | `/api/groups/{id}` | Gruptan ayrılma |
-| PUT | `/api/groups/{id}/password` | Grup şifresini sıfırlama / güncelleme (yalnızca grup kurucusu) |
+| POST | `/api/groups/join` | Grup adı + parola ile katılma (`MEMBER` rolüyle) |
+| DELETE | `/api/groups/{id}` | Gruptan ayrılma (`OWNER` başka üye varken önce devretmelidir) |
+| PUT | `/api/groups/{id}/password` | Grup şifresini sıfırlama / güncelleme (`OWNER`) |
+| PUT | `/api/groups/{id}/members/{userId}/role` | Üye rolünü güncelleme (`OWNER` → `ADMIN`/`MEMBER`/`VIEWER`) |
+| DELETE | `/api/groups/{id}/members/{userId}` | Üyeyi gruptan çıkarma / kick (`OWNER` veya `ADMIN`) |
+| PUT | `/api/groups/{id}/transfer-ownership/{newOwnerUserId}` | Grup kuruculuğunu devretme (`OWNER` → eski kurucu `ADMIN` olur) |
+| DELETE | `/api/groups/{id}/delete` | Grubu tamamen silme (`OWNER`; kişisel notlar korunur) |
 | GET | `/api/groups/{id}/pages` | Gruptaki tüm notları listeleme (salt-okunur) |
 | PUT | `/api/groups/{id}/pages/{pageId}` | Gruptaki kendi notunu güncelleme (grup üyesi + not sahibi) |
+| DELETE | `/api/groups/{id}/pages/{pageId}` | Moderasyon: başkasının notunu gruptan çıkarma (`OWNER`/`ADMIN`, not silinmez) |
+| POST | `/api/groups/{id}/pages/{pageId}/copy` | Fork: gruptaki notu ekleriyle kendi notlarına kopyalama (tüm üyeler) |
+| POST | `/api/groups/{id}/invites` | Süreli / limitli QR davet kodu üretme (`OWNER`/`ADMIN`/`MEMBER`) |
+| GET | `/api/groups/{id}/invites` | Aktif davetleri listeleme (`OWNER`/`ADMIN`) |
+| DELETE | `/api/groups/{id}/invites/{inviteId}` | Davet / QR kodunu iptal etme (`OWNER`/`ADMIN`) |
+| POST | `/api/groups/join-by-invite` | Davet / QR token ile gruba katılma |
 
 ### AI Chat (`/api/chat`) — *Tümü JWT gerektirir*
 
@@ -240,7 +251,7 @@ Token eksik, geçersiz veya süresi dolmuşsa **HTTP 401** döner (`{ "error", "
 Birim testlerini çalıştırmak için:
 
 ```bash
-.\mvnw.cmd test "-Dtest=SecurityComponentsTest,JsonAuthenticationEntryPointTest,ChatServiceTest,GeminiServiceImplTest,UserAndExceptionHandlingTest,RagModuleTest,GroupAndPageRelationTest"
+.\mvnw.cmd test "-Dtest=SecurityComponentsTest,ChatServiceTest,GeminiServiceImplTest,UserAndExceptionHandlingTest,RagModuleTest,GroupAndPageRelationTest,GroupMemberManagementTest,GroupModerationAndForkTest,GroupInviteTest"
 ```
 
 ## Proje Yapısı
@@ -270,3 +281,4 @@ src/main/java/com/example/demo
 - [`docs/AI_CHAT_MIMARISI.md`](./docs/AI_CHAT_MIMARISI.md) — AI Chat ve RAG modülü detaylı mimari açıklaması
 - [`docs/PROJE_ANALIZ_VE_YAPILACAKLAR.md`](./docs/PROJE_ANALIZ_VE_YAPILACAKLAR.md) — Proje analiz raporu ve faz bazlı takip listesi
 - [`docs/RAG_PLAN.md`](./docs/RAG_PLAN.md) — RAG tasarım ve yol haritası notları
+- [`docs/FAZ5_GRUP_ROL_VE_DAVET_PLANI.md`](./docs/FAZ5_GRUP_ROL_VE_DAVET_PLANI.md) — Faz 5 grup rol/yetki (RBAC), moderasyon, fork ve QR davet planı

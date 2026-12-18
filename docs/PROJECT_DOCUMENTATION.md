@@ -62,7 +62,8 @@ server.port=${PORT:8081}
 | `app_user`       | User   | Registered users         |
 | `page`           | Page   | Notes/pages              |
 | `app_group`      | Group  | Groups (password-protected) |
-| `group_members`  | (join) | Many-to-many: Group ↔ User |
+| `group_members`  | GroupMember | Group ↔ User membership with `role` (`OWNER`/`ADMIN`/`MEMBER`/`VIEWER`) & `joined_at` (`UNIQUE(group_id, user_id)`) |
+| `group_invite`   | GroupInvite | Timed/max-use-limited/revocable QR invite tokens (`MEMBER`/`VIEWER` defaultRole) |
 | `group_pages`    | (join) | Many-to-many: Page ↔ Group (a page can be shared across multiple groups) |
 | `page_attachment`| Attachment | File attachments for pages |
 | `conversation`   | Conversation | AI chat sessions (multi-turn) |
@@ -298,10 +299,12 @@ src/main/java/com/example/demo/
 │   └── SecurityContextUtil.java ← Centralized helper to fetch authenticated User / email safely
 │
 ├── Bussiness/                 ← Service layer (business logic & method-security evaluator)
-│   ├── AppSecurity.java       ← @Component("appSecurity"): isPageOwner, isGroupMember & isGroupOwner for @PreAuthorize
+│   ├── AppSecurity.java       ← @Component("appSecurity"): isPageOwner, isGroupMember, isGroupOwner, hasGroupRole & canShareToGroup
+│   ├── GroupMemberRoleInitializer.java ← ApplicationReadyEvent SQL sync ensuring legacy group owners have OWNER role
 │   ├── UserService.java       ← User CRUD, auth, profile, implements UserDetailsService
-│   ├── GroupService.java      ← Group CRUD, membership, password update, page management (join by name+password)
-│   ├── PageService.java       ← Page CRUD, multi-group sharing, file attachment management
+│   ├── GroupService.java      ← Group CRUD, RBAC member management (role/kick/transfer/delete), moderation, note fork (with ref-counted attachments)
+│   ├── GroupInviteService.java ← Timed/limited QR invite generation, listing, revocation, and join-by-invite
+│   ├── PageService.java       ← Page CRUD, multi-group sharing (canShareToGroup), reference-counted S3 file attachment management
 │   ├── IStorageService.java   ← Interface for file storage operations
 │   ├── SupabaseServiceImpl.java ← Supabase S3 implementation of IStorageService
 │   ├── IAiService.java        ← Interface for AI chat response generation
@@ -635,16 +638,26 @@ http
 
 ### 6.3 Group Endpoints (`/api/groups/`) - All require JWT
 
-| Method | Endpoint                              | Description                              |
-| ------ | ------------------------------------- | ---------------------------------------- |
-| POST   | `/api/groups/create`                  | Create a new group (creator becomes owner + member) |
-| GET    | `/api/groups/my-groups`               | List current user's groups               |
-| GET    | `/api/groups/{id}`                    | Get group details (must be member)       |
-| POST   | `/api/groups/join`                    | Join a group with name + password        |
-| DELETE | `/api/groups/{id}`                    | Leave (exit) a group                     |
-| PUT    | `/api/groups/{id}/password`           | Reset/update group password (only group owner) |
-| GET    | `/api/groups/{id}/pages`              | List all pages in a group                |
-| PUT    | `/api/groups/{id}/pages/{pageId}`     | Update own page inside a group           |
+| Method | Endpoint                                         | Description                                                         |
+| ------ | ------------------------------------------------ | ------------------------------------------------------------------- |
+| POST   | `/api/groups/create`                             | Create a new group (creator becomes `OWNER`)                        |
+| GET    | `/api/groups/my-groups`                          | List current user's groups (with `members[].role` & `joinedAt`)     |
+| GET    | `/api/groups/{id}`                               | Get group details (must be member)                                  |
+| POST   | `/api/groups/join`                               | Join a group with name + password (assigned `MEMBER`)               |
+| DELETE | `/api/groups/{id}`                               | Leave a group (`OWNER` must transfer first if other members exist)  |
+| PUT    | `/api/groups/{id}/password`                      | Reset/update group password (`OWNER` only)                          |
+| PUT    | `/api/groups/{id}/members/{userId}/role`         | Update member role to `ADMIN`/`MEMBER`/`VIEWER` (`OWNER` only)      |
+| DELETE | `/api/groups/{id}/members/{userId}`              | Kick member (`OWNER`: any; `ADMIN`: `MEMBER`/`VIEWER` only)         |
+| PUT    | `/api/groups/{id}/transfer-ownership/{newOwnerUserId}` | Transfer `OWNER` role to target member (old owner → `ADMIN`)   |
+| DELETE | `/api/groups/{id}/delete`                        | Delete group completely (`OWNER` only; personal notes preserved)    |
+| GET    | `/api/groups/{id}/pages`                         | List all pages in a group                                           |
+| PUT    | `/api/groups/{id}/pages/{pageId}`                | Update own page inside a group (K6 preserved)                       |
+| DELETE | `/api/groups/{id}/pages/{pageId}`                | Moderation: unlink any page from group (`OWNER`/`ADMIN`, K6 safe)   |
+| POST   | `/api/groups/{id}/pages/{pageId}/copy`           | Fork/copy group page + attachments as personal note (all members)   |
+| POST   | `/api/groups/{id}/invites`                       | Create timed/limited QR invite (`OWNER`/`ADMIN`/`MEMBER`)           |
+| GET    | `/api/groups/{id}/invites`                       | List active invites (`OWNER`/`ADMIN`)                               |
+| DELETE | `/api/groups/{id}/invites/{inviteId}`            | Revoke invite (`OWNER`/`ADMIN`)                                     |
+| POST   | `/api/groups/join-by-invite`                     | Join group via invite token (assigned `defaultRole`, returns group) |
 
 #### POST `/api/groups/create`
 ```json

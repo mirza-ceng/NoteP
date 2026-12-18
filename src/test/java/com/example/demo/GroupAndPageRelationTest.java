@@ -17,6 +17,7 @@ import com.example.demo.DataAccess.AttachmentRepository;
 import com.example.demo.DataAccess.GroupRepository;
 import com.example.demo.DataAccess.PageRepository;
 import com.example.demo.Entities.Group;
+import com.example.demo.Entities.GroupRole;
 import com.example.demo.Entities.Page;
 import com.example.demo.Entities.User;
 import java.util.List;
@@ -76,11 +77,14 @@ class GroupAndPageRelationTest {
         saved.setId(77L);
 
         assertEquals(creator, saved.getOwner(), "Grubu oluşturan kullanıcı owner olarak atanmalı");
-        assertEquals(1, saved.getMembers().size());
+        assertEquals(1, saved.getMemberships().size());
+        assertEquals(GroupRole.OWNER, saved.getMemberships().get(0).getRole());
 
         GroupResponse dto = groupMapper.toResponse(saved);
         assertEquals(9L, dto.getOwnerId());
         assertEquals("Mirza", dto.getOwnerName());
+        assertEquals(1, dto.getMembers().size());
+        assertEquals(GroupRole.OWNER, dto.getMembers().get(0).getRole());
     }
 
     @Test
@@ -108,12 +112,13 @@ class GroupAndPageRelationTest {
         joinReq.setPassword("secret123");
 
         groupService.joinGroup(joinReq);
-        assertEquals(1, group.getMembers().size());
+        assertEquals(1, group.getMemberships().size());
+        assertEquals(GroupRole.MEMBER, group.getMemberships().get(0).getRole());
         verify(groupRepository, times(1)).save(group);
 
         when(groupRepository.findById(10L)).thenReturn(Optional.of(group));
         groupService.leaveFromGroup(10L);
-        assertTrue(group.getMembers().isEmpty());
+        assertTrue(group.getMemberships().isEmpty());
         verify(groupRepository, times(2)).save(group);
     }
 

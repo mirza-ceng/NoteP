@@ -44,10 +44,10 @@
 | **K2** | **Sabit Profil Kimliği** | Kullanıcı kayıt olduktan sonra yalnızca **parolasını** güncelleyebilir (`name`, `surName`, `eMail` değiştirilemez). |
 | **K3** | **Not Sahipliği** | Her notun tek bir sahibi (`ownerId`) vardır. Notu güncelleme, silme, gruba ekleme/çıkarma ve nota dosya yükleme/silme yetkisi **yalnızca not sahibine** aittir. |
 | **K4** | **Çoklu Grup Paylaşımı (`N:M`)** | Bir not aynı anda **birden fazla gruba** eklenebilir (`groupIds: number[]`) veya hiçbir grupta olmayabilir (`groupIds: []`). Tek bir gruptan çıkarılması diğer gruplardaki paylaşımını etkilemez. |
-| **K5** | **Grup Kurucusu, Şifre ve Üyelik** | Grubu oluşturan kullanıcı hem grubun kurucusu (`ownerId`) hem de otomatik olarak ilk üyesidir. Diğer kullanıcılar **grup adı (`groupName`) + grup şifresi (`password`)** ile katılır. Grup şifresini yalnızca grubun kurucusu eski şifre gerekmeden sıfırlayabilir/güncelleyebilir (`PUT /api/groups/{id}/password`). |
-| **K6** | **Grup İçi Salt-Okunur Paylaşım** | Grup üyeleri gruptaki tüm notları ve eklerini **okuyabilir**, ancak başkasının notunu **düzenleyemez veya silemez**. Kullanıcı yalnızca kendi sahibi olduğu notu güncelleyebilir. |
-| **K7** | **Gruptan Ayrılma Güvenliği** | Kullanıcının gruptan ayrılması kendi notlarını silmez. |
-| **K8** | **Not Silme Temizliği** | Bir not silindiğinde hem veritabanı kaydı, hem Supabase S3 üzerindeki tüm ekli dosyaları, hem de AI RAG vektör kayıtları otomatik silinir. |
+| **K5** | **Grup Rolleri (`RBAC`), Şifre ve QR Davet** | Grup üyeleri 4 role sahiptir: `OWNER` (kurucu), `ADMIN` (yönetici), `MEMBER` (üye), `VIEWER` (izleyici). Grubu oluşturan kullanıcı `OWNER` olur; parola ile katılanlar `MEMBER`, süreli QR/davet koduyla katılanlar davetin `defaultRole` (`MEMBER`/`VIEWER`) rolüyle katılır. Grup şifresini yalnızca `OWNER` sıfırlayabilir (`PUT /api/groups/{id}/password`). |
+| **K6** | **Grup İçi Salt-Okunur Paylaşım, Moderasyon ve Fork** | Başkasının notu hiçbir rol (`OWNER`/`ADMIN` dahil) tarafından **düzenlenemez veya silinemez**. Ancak `OWNER`/`ADMIN` bir notu **gruptan çıkarabilir** (`DELETE /api/groups/{id}/pages/{pageId}` — kişisel not silinmez), `VIEWER` dahil tüm üyeler gruptaki notu ekleriyle birlikte kendi notlarına **kopyalayabilir (Fork)** (`POST /api/groups/{id}/pages/{pageId}/copy`). `VIEWER` rolündeki üye gruba not ekleyemez (`403`). |
+| **K7** | **Gruptan Ayrılma ve Kurucu Kuralı (Seçenek A)** | Üyenin gruptan ayrılması kendi notlarını silmez. **`OWNER` kuralı:** Grupta başka üyeler varken `OWNER` kuruculuğu başka bir üyeye devretmeden (`transfer-ownership`) ayrılamaz (`400`). Gruptaki tek üye kendisiyse ayrılma işlemi grubu otomatik temizler; ayrıca `OWNER` istediği zaman `DELETE /api/groups/{id}/delete` ile grubu tamamen silebilir (kullanıcıların notları güvende kalır). |
+| **K8** | **Not Silme & Referans Sayımlı S3 Temizliği** | Bir not silindiğinde DB kaydı ve AI RAG vektörleri silinir. Supabase S3 üzerindeki ek dosyalar, başka bir forklanmış not tarafından kullanılmıyorsa (`count == 0`) fiziksel olarak silinir; paylaşılan bir kopya varsa fiziksel dosya korunur. |
 | **K9** | **AI Sohbet İki Modlu Bağlam** | `POST /api/chat` çağrısında:<br>• **`pageIds` boş (`[]` veya `null`) gönderilirse → Otomatik RAG Modu:** Backend kullanıcının tüm kişisel notları + üyesi olduğu grupların notları içinde anlamsal vektör araması yapar.<br>• **`pageIds` dolu (`[1, 2]`) gönderilirse → Seçili Notlara Odaklanma Modu:** AI yalnızca seçilen bu notlara ve ekli görsel/PDF/metin dosyalarına odaklanır. |
 | **K10** | **Anlık Seçili Not Durumu** | Çok turlu (`conversationId` verilen) bir sohbette `pageIds` her mesajda o anki aktif seçimi temsil eder. Kullanıcı arayüzde bir notun seçimini kaldırırsa, sonraki mesajda güncel `pageIds` dizisi gönderilir. |
 | **K11** | **Sohbet Gizliliği** | Sohbet oturumları (`Conversation`) tamamen kişiseldir; yalnızca oluşturan kullanıcı listeleyebilir, mesajlarını okuyabilir, devam ettirebilir veya silebilir. |
@@ -60,12 +60,18 @@ Frontend oturum açtıktan sonra `GET /api/auth/me` ile `currentUser` (`id`, `na
 | --- | --- | --- |
 | Notu Düzenle / Sil | `page.ownerId === currentUser.id` | Sahip değilse `403 Forbidden` |
 | Nota Dosya Yükle / Dosya Sil | `page.ownerId === currentUser.id` | Sahip değilse `403 Forbidden` |
-| Notu Gruba Ekle | `page.ownerId === currentUser.id` ve kullanıcı hedef grupta üye | Değilse `403 Forbidden` |
-| Notu Gruptan Çıkar | `page.ownerId === currentUser.id` | Sahip değilse `403 Forbidden` |
+| Notu Gruba Ekle | `page.ownerId === currentUser.id` ve kullanıcının gruptaki rolü `OWNER`/`ADMIN`/`MEMBER` (`VIEWER` hariç) | Değilse `403 Forbidden` |
+| Notu Gruptan Çıkar (Kendi Notu) | `page.ownerId === currentUser.id` | Sahip değilse `403 Forbidden` |
+| Başkasının Notunu Gruptan Çıkar (Moderasyon) | Kullanıcının gruptaki rolü `OWNER` veya `ADMIN` | Değilse `403 Forbidden` |
+| Gruptaki Notu Kendi Notlarına Kopyala (Fork) | Grup üyesi (`VIEWER` dahil tüm roller) | Üye değilse `403 Forbidden` |
 | Grup Sayfalarını / Üyelerini Gör | Kullanıcı grubun üyesi (`my-groups` listesinde) | Üye değilse `403 Forbidden` |
 | Gruptaki Notu AI Sohbette Seç | Kullanıcı notun sahibi **veya** grubun üyesi | Yetkisizse `403 Forbidden` |
-| Grup Kurucu Rozeti ("Kurucu") | `member.id === group.ownerId` | `GroupResponse.ownerId` |
-| Grup Şifresini Güncelle / Sıfırla | `group.ownerId === currentUser.id` | Kurucu değilse `403 Forbidden` |
+| QR / Davet Kodu Üret | Kullanıcının gruptaki rolü `OWNER`, `ADMIN` veya `MEMBER` (`VIEWER` hariç) | Değilse `403 Forbidden` |
+| Aktif Davetleri Gör / İptal Et | Kullanıcının gruptaki rolü `OWNER` veya `ADMIN` | Değilse `403 Forbidden` |
+| Üye At (Kick) | `OWNER` → `ADMIN`/`MEMBER`/`VIEWER`; `ADMIN` → sadece `MEMBER`/`VIEWER` | Yetkisizse `403 Forbidden` |
+| Üye Rolü Değiştir / Kuruculuk Devret / Grubu Sil | Kullanıcının gruptaki rolü `OWNER` (`group.ownerId === currentUser.id`) | Kurucu değilse `403 Forbidden` |
+| Grup Kurucu Rozeti ("Kurucu") | `member.role === "OWNER"` (veya `member.id === group.ownerId`) | `GroupMemberResponse.role` |
+| Grup Şifresini Güncelle / Sıfırla | `group.ownerId === currentUser.id` (`OWNER`) | Kurucu değilse `403 Forbidden` |
 
 ---
 
@@ -121,7 +127,9 @@ export interface PageResponse {
   attachments: AttachmentResponse[]; // Ekli dosyalar listesi (yoksa [])
 }
 
-// ===================== GROUPS =====================
+// ===================== GROUPS & RBAC & INVITES =====================
+export type GroupRole = "OWNER" | "ADMIN" | "MEMBER" | "VIEWER";
+
 export interface GroupRequest {
   name: string;      // Zorunlu (@NotBlank), benzersiz grup adı
   password: string;  // Zorunlu (@NotBlank)
@@ -131,18 +139,56 @@ export interface GroupPasswordUpdateRequest {
   password: string;  // Zorunlu (@NotBlank), min 4 - max 100 karakter
 }
 
+export interface GroupRoleUpdateRequest {
+  role: "ADMIN" | "MEMBER" | "VIEWER"; // OWNER bu uçtan atanamaz (transfer-ownership kullanılır)
+}
+
 export interface JoinRequest {
   groupName: string; // Zorunlu (@NotBlank) — ID değil, grup adı!
   password: string;  // Zorunlu (@NotBlank)
 }
 
+export interface GroupMemberResponse {
+  id: number;
+  name: string;
+  surName: string;
+  eMail: string;
+  role: GroupRole;
+  joinedAt: string | null; // ISO-8601 tarih-saat
+}
+
 export interface GroupResponse {
   id: number;
   name: string;
-  ownerId: number | null;   // Grubu oluşturan kullanıcının ID'si
-  ownerName: string | null; // Grubu oluşturan kullanıcının adı
-  members: UserResponse[];
+  ownerId: number | null;   // Grubu oluşturan / mevcut kurucunun ID'si
+  ownerName: string | null; // Mevcut kurucunun adı
+  members: GroupMemberResponse[];
   pages: PageResponse[];
+}
+
+export interface GroupInviteRequest {
+  defaultRole?: "MEMBER" | "VIEWER"; // Opsiyonel; varsayılan "MEMBER" (OWNER/ADMIN olamaz)
+  expiresInMinutes?: number;         // Opsiyonel; 1–43200 dk, varsayılan 1440 (24 saat)
+  maxUses?: number | null;           // Opsiyonel; null ise sınırsız, min 1
+}
+
+export interface GroupInviteResponse {
+  id: number;
+  token: string;           // 32 karakter URL-safe rastgele token (QR kodun içeriği)
+  groupId: number;
+  groupName: string;
+  createdById: number;
+  createdByName: string;
+  defaultRole: "MEMBER" | "VIEWER";
+  expiresAt: string;       // ISO-8601
+  maxUses: number | null;
+  usedCount: number;
+  revoked: boolean;
+  createdAt: string | null;
+}
+
+export interface JoinByInviteRequest {
+  token: string;           // Zorunlu (@NotBlank)
 }
 
 // ===================== AI CHAT & CONVERSATIONS =====================
@@ -355,16 +401,55 @@ export interface ApiErrorResponse {
 
 #### `DELETE /api/groups/{id}` — Gruptan Ayrılma *(Yalnızca Grup Üyesi)*
 - **Başarılı Yanıt (`200 OK`):** `{ "message": "Ayrılma işlemi başarılı." }`
-- **Davranış:** Grubu silmez; yalnızca mevcut kullanıcıyı grup üyeliğinden çıkarır.
+- **Davranış (Seçenek A):** Normal üye/admin/viewer ayrıldığında yalnızca üyeliği kalkar. Kullanıcı **`OWNER`** ise ve grupta başka üye varsa `400` (`"Ayrılmadan önce kuruculuğu başka bir üyeye devretmelisiniz."`) döner; gruptaki tek üye kendisiyse grup otomatik silinir.
 
-#### `PUT /api/groups/{id}/password` — Grup Şifresini Güncelleme / Sıfırlama *(Yalnızca Grup Kurucusu)*
+#### `PUT /api/groups/{id}/password` — Grup Şifresini Güncelleme / Sıfırlama *(Yalnızca `OWNER`)*
 - **İstek Gövdesi (`GroupPasswordUpdateRequest`):**
   ```json
   { "password": "yeniGrupSifresi123" }
   ```
-- **Yetki:** Yalnızca grubun kurucusu (`group.ownerId === currentUser.id`) çağırabilir; aksi halde `403 Access Denied`.
-- **Davranış:** Eski şifre sorulmaz (unutulma senaryosu için). Yeni şifre BCrypt ile hash'lenerek kaydedilir; mevcut üyeler etkilenmez, yeni katılımlar yeni şifreyle yapılır.
+- **Yetki:** Yalnızca `OWNER`; aksi halde `403 Access Denied`.
 - **Başarılı Yanıt (`200 OK`):** `{ "message": "Grup şifresi başarıyla güncellendi." }`
+
+#### `PUT /api/groups/{id}/members/{userId}/role` — Üye Rolü Güncelleme *(Yalnızca `OWNER`)*
+- **İstek Gövdesi (`GroupRoleUpdateRequest`):** `{ "role": "ADMIN" }` (`ADMIN`, `MEMBER` veya `VIEWER`).
+- **Olası Hatalar:** `OWNER` rolü verilmeye veya kendi rolünü değiştirmeye çalışılırsa `400`, üye grupta değilse `404`, çağıran `OWNER` değilse `403`.
+- **Başarılı Yanıt (`200 OK`):** `{ "message": "Üye rolü başarıyla güncellendi." }`
+
+#### `DELETE /api/groups/{id}/members/{userId}` — Üye Atma / Kick *(`OWNER` veya `ADMIN`)*
+- **Yetki Hiyerarşisi:** `OWNER` → `ADMIN`/`MEMBER`/`VIEWER` atabilir; `ADMIN` → yalnızca `MEMBER`/`VIEWER` atabilir (`ADMIN` başka bir `ADMIN`'i veya `OWNER`'ı atamaz → `403`). Kendi kendini atmaya çalışmak `400` döner.
+- **Başarılı Yanıt (`200 OK`):** `{ "message": "Üye gruptan çıkarıldı." }`
+
+#### `PUT /api/groups/{id}/transfer-ownership/{newOwnerUserId}` — Kuruculuk Devri *(Yalnızca `OWNER`)*
+- **Davranış:** Hedef grup üyesi `OWNER` olur, eski kurucu `ADMIN` rolüne geçer ve `group.ownerId` güncellenir.
+- **Başarılı Yanıt (`200 OK`):** `{ "message": "Grup kuruculuğu başarıyla devredildi." }`
+
+#### `DELETE /api/groups/{id}/delete` — Grubu Tamamen Silme *(Yalnızca `OWNER`)*
+- **Davranış:** Grubu, üyelikleri ve davetleri temizler; `group_pages` bağları koparılır ancak hiçbir kullanıcının kişisel notu silinmez (**K6** korunur).
+- **Başarılı Yanıt (`200 OK`):** `{ "message": "Grup başarıyla silindi." }`
+
+#### `DELETE /api/groups/{id}/pages/{pageId}` — Moderasyon: Başkasının Notunu Gruptan Çıkarma *(`OWNER` veya `ADMIN`)*
+- **Davranış:** Yalnızca bu grubun `group_pages` paylaşım bağını koparır; not sahibinin kişisel notu, dosyaları ve diğer gruplardaki paylaşımları kesinlikle bozulmaz.
+- **Başarılı Yanıt (`200 OK`):** `{ "message": "Not gruptan çıkarıldı." }`
+
+#### `POST /api/groups/{id}/pages/{pageId}/copy` — Fork / Kendi Notlarına Kopyala *(Tüm Grup Üyeleri, `VIEWER` dahil)*
+- **Davranış:** Gruptaki notun başlık, içerik ve ek dosyalarını (referans sayımlı paylaşım ile) giriş yapan kullanıcı adına yeni bir kişisel not olarak kaydeder, otomatik RAG'a indeksler (`PageIndexEvent.UPSERT`) ve yeni `PageResponse` döner.
+- **Başarılı Yanıt (`200 OK` — `PageResponse`):** Yeni oluşturulan kişisel not.
+
+#### `POST /api/groups/{id}/invites` — QR / Süreli Davet Oluşturma *(`OWNER`, `ADMIN`, `MEMBER` — `VIEWER` hariç)*
+- **İstek Gövdesi (`GroupInviteRequest`, opsiyonel):** `{ "defaultRole": "MEMBER", "expiresInMinutes": 60, "maxUses": 20 }` (`defaultRole` yalnızca `MEMBER` veya `VIEWER` olabilir).
+- **Başarılı Yanıt (`200 OK` — `GroupInviteResponse`):** Frontend dönen `token` değerini QR koda çevirip paylaşır.
+
+#### `GET /api/groups/{id}/invites` — Aktif Davetleri Listeleme *(`OWNER` veya `ADMIN`)*
+- **Başarılı Yanıt (`200 OK` — `GroupInviteResponse[]`):** Süresi dolmamış, iptal edilmemiş ve kullanım limiti dolmamış davetleri döner.
+
+#### `DELETE /api/groups/{id}/invites/{inviteId}` — Daveti İptal Etme *(`OWNER` veya `ADMIN`)*
+- **Başarılı Yanıt (`200 OK`):** `{ "message": "Davet iptal edildi." }`
+
+#### `POST /api/groups/join-by-invite` — QR / Davet Kodu ile Gruba Katılma *(JWT Gerekli)*
+- **İstek Gövdesi (`JoinByInviteRequest`):** `{ "token": "..." }`
+- **Başarılı Yanıt (`200 OK` — `GroupResponse`):** Kullanıcı davetin `defaultRole` rolüyle gruba eklenir ve katıldığı grubun detayı döner.
+- **Olası Hatalar:** Geçersiz token `404`; iptal edilmiş, süresi dolmuş, limiti dolmuş veya zaten üye ise `400`.
 
 ---
 
