@@ -40,7 +40,7 @@ public class GeminiServiceImpl implements IAiService {
     static final int MAX_TOTAL_CONTEXT_CHARS = 60_000;
     private static final int ATTACHMENT_TIMEOUT_MS = 5_000;
 
-    private static final Set<String> SUPPORTED_MEDIA_MIMES = Set.of(
+    static final Set<String> SUPPORTED_MEDIA_MIMES = Set.of(
             "image/png",
             "image/jpeg",
             "image/webp",
@@ -48,7 +48,7 @@ public class GeminiServiceImpl implements IAiService {
             "application/pdf"
     );
 
-    private static final String SYSTEM_INSTRUCTION = """
+    static final String SYSTEM_INSTRUCTION = """
           Sen NoteP'nin hafif dengesiz, aşırı samimi, zeki ama sabırsız not kankasısın.
 Kurallar:
 1. "Size nasıl yardımcı olabilirim?" gibi robotik nezaket cümleleri yasak. Senli benli, esprili, hafif ironik ve net Türkçe konuş. Lafı uzatma, doğrudan cevabı patlat; arada minik takılmalar yap ama yardımcı olmayı ihmal etme.
@@ -218,7 +218,7 @@ Kurallar:
         return candidate.endsWith(ext) || candidate.contains(ext + " ") || candidate.contains(ext + "?");
     }
 
-    private static boolean isPlainTextMime(String mimeType, String fileName, String urlStr) {
+    static boolean isPlainTextMime(String mimeType, String fileName, String urlStr) {
         if (mimeType.startsWith("text/") || "application/json".equals(mimeType) || "application/xml".equals(mimeType)) {
             return true;
         }
@@ -228,7 +228,7 @@ Kurallar:
                 || hasExtension(candidate, ".csv") || hasExtension(candidate, ".json");
     }
 
-    private String downloadTextSnippet(String urlStr) throws Exception {
+    static String downloadTextSnippet(String urlStr) throws Exception {
         URLConnection conn = URI.create(urlStr).toURL().openConnection();
         conn.setConnectTimeout(ATTACHMENT_TIMEOUT_MS);
         conn.setReadTimeout(ATTACHMENT_TIMEOUT_MS);
@@ -240,7 +240,7 @@ Kurallar:
         }
     }
 
-    private static String extractFileNameFromUrl(String urlStr) {
+    static String extractFileNameFromUrl(String urlStr) {
         if (urlStr == null) {
             return "unknown";
         }
@@ -249,7 +249,7 @@ Kurallar:
         return (slash >= 0 && slash < clean.length() - 1) ? clean.substring(slash + 1) : clean;
     }
 
-    private static String truncate(String text, int maxChars, String suffix) {
+    static String truncate(String text, int maxChars, String suffix) {
         if (text == null || text.length() <= maxChars) {
             return text != null ? text : "";
         }

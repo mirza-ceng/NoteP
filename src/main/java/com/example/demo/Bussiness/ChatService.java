@@ -5,6 +5,9 @@ import com.example.demo.DTOs.ChatContext;
 import com.example.demo.DTOs.ChatMessageResponse;
 import com.example.demo.DTOs.ChatResponse;
 import com.example.demo.DTOs.ConversationSummaryResponse;
+import com.example.demo.DTOs.LiveToolSearchRequest;
+import com.example.demo.DTOs.LiveToolSearchResponse;
+import com.example.demo.DTOs.LiveTurnSyncRequest;
 import com.example.demo.DTOs.RetrievedChunk;
 import com.example.demo.DTOs.SelectedNoteContext;
 import com.example.demo.DataAccess.ChatMessageRepository;
@@ -162,5 +165,56 @@ public class ChatService {
         Conversation conversation = conversationRepository.findByIdAndUserId(conversationId, u.getId())
                 .orElseThrow(() -> new SecurityException("Oturum bulunamadı veya yetkisiz erişim!"));
         conversationRepository.delete(conversation);
+    }
+
+    @Transactional(readOnly = true)
+    public LiveToolSearchResponse searchNotesForLiveTool(LiveToolSearchRequest request) {
+        User u = securityContextUtil.getAuthenticatedUser();
+        LinkedHashSet<Long> excludedIds = new LinkedHashSet<>();
+        if (request.excludedPageIds() != null) {
+            for (Long id : request.excludedPageIds()) {
+                if (id != null) {
+                    excludedIds.add(id);
+                }
+            }
+        }
+        List<RetrievedChunk> chunks = ragRetrievalService.retrieveRelevantChunksForTool(
+                u.getId(),
+                request.query(),
+                excludedIds
+        );
+        return new LiveToolSearchResponse(chunks);
+    }
+
+    @Transactional
+    public List<ChatMessageResponse> syncLiveTurn(Long conversationId, LiveTurnSyncRequest request) {
+        User u = securityContextUtil.getAuthenticatedUser();
+        Conversation conversation = conversationRepository.findByIdAndUserId(conversationId, u.getId())
+                .orElseThrow(() -> new SecurityException("Oturum bulunamadı veya yetkisiz erişim!"));
+
+        if (request == null) {
+            return List.of();
+        }
+
+        List<ChatMessageResponse> savedResponses = new ArrayList<>();
+        String userText = request.userTranscript() != null ? request.userTranscript().trim() : "";
+        String assistantText = request.assistantTranscript() != null ? request.assistantTranscript().trim() : "";
+
+        if (!userText.isEmpty()) {
+            if (GeminiLiveSessionService.DEFAULT_LIVE_TITLE.equals(conversation.getTitle())) {
+                String newTitle = userText.length() > 30 ? userText.substring(0, 30) + "..." : userText;
+                conversation.setTitle(newTitle);
+                conversationRepository.save(conversation);
+            }
+            ChatMessage userMsg = chatMessageRepository.save(new ChatMessage(Role.USER, userText, conversation));
+            savedResponses.add(new ChatMessageResponse(userMsg.getId(), userMsg.getRole(), userMsg.getContent(), userMsg.getCreatedDate()));
+        }
+
+        if (!assistantText.isEmpty()) {
+            ChatMessage assistantMsg = chatMessageRepository.save(new ChatMessage(Role.ASSISTANT, assistantText, conversation));
+            savedResponses.add(new ChatMessageResponse(assistantMsg.getId(), assistantMsg.getRole(), assistantMsg.getContent(), assistantMsg.getCreatedDate()));
+        }
+
+        return savedResponses;
     }
 }

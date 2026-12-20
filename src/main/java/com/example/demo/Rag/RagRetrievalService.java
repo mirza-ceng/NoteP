@@ -50,6 +50,26 @@ public class RagRetrievalService {
             return Collections.emptyList();
         }
 
+        return executeRetrieval(userId, userMessage, excludedPageIds);
+    }
+
+    /**
+     * Explicit tool-call RAG search (e.g., Gemini Live {@code search_notes}).
+     * Always queries pgvector even when {@code notep.rag.combine-with-manual=false},
+     * while still excluding already-selected {@code excludedPageIds} to avoid duplicates.
+     */
+    public List<RetrievedChunk> retrieveRelevantChunksForTool(Long userId, String query, Set<Long> excludedPageIds) {
+        if (!ragProperties.isEnabled()
+                || !schemaInitializer.isVectorStoreReady()
+                || userId == null
+                || query == null
+                || query.isBlank()) {
+            return Collections.emptyList();
+        }
+        return executeRetrieval(userId, query, excludedPageIds);
+    }
+
+    private List<RetrievedChunk> executeRetrieval(Long userId, String queryText, Set<Long> excludedPageIds) {
         EmbeddingModel embeddingModel = embeddingModelProvider.getIfAvailable();
         if (embeddingModel == null) {
             log.warn("EmbeddingModel bean bulunamadı; RAG geri getirme (retrieval) çalışmıyor! (spring-ai embedding starter/api-key kontrol edin)");
@@ -57,7 +77,7 @@ public class RagRetrievalService {
         }
 
         try {
-            float[] queryVector = embeddingModel.embed(userMessage.trim());
+            float[] queryVector = embeddingModel.embed(queryText.trim());
             List<RetrievedChunk> results = chunkRepository.searchSimilarAuthorizedChunks(
                     userId,
                     queryVector,
