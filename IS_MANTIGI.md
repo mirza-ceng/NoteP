@@ -495,6 +495,34 @@ export interface ApiErrorResponse {
 #### `DELETE /api/chat/conversations/{id}` — Sohbet Oturumunu Silme
 - **Başarılı Yanıt (`204 No Content`):** Gövde boştur. Oturum ve tüm mesajları silinir. Başkasının oturumuysa `403`.
 
+#### `POST /api/chat/live/session` — Canlı Sesli Sohbet (Gemini 4 Live) Oturumu Başlatma *(Faz 6)*
+- **Amaç:** `GOOGLE_GENAI_API_KEY` sunucuda kalacak şekilde `bidiGenerateContentSetup` (`models/gemini-4-live`, mevcut sistem promptu, seçili notlar, `NON_BLOCKING` `search_notes` tool, `inputAudioTranscription`/`outputAudioTranscription` ve geçmiş varsa `historyConfig.initialHistoryInClientContent = true`) kilitlenmiş tek kullanımlık **Ephemeral Token** üretir.
+- **İstek Gövdesi (`LiveSessionRequest`, opsiyonel):**
+  ```json
+  { "conversationId": 42, "pageIds": [10], "voiceName": "Puck" }
+  ```
+- **Başarılı Yanıt (`200 OK` — `LiveSessionResponse`):**
+  ```json
+  {
+    "conversationId": 42,
+    "ephemeralToken": "auth_tokens/...",
+    "model": "gemini-4-live",
+    "expiresAt": "2026-12-21T02:20:00Z",
+    "initialHistory": [{ "role": "user", "text": "..." }, { "role": "model", "text": "..." }]
+  }
+  ```
+- **Olası Hatalar:** `403` (başkasının sohbeti/notu), `429` (kullanıcı başına dakikada maks. 5 oturum), `502` (Google token servisi hatası).
+
+#### `POST /api/chat/live/tool/search-notes` — Canlı Sesli `search_notes` RAG Tool Ucu *(Faz 6)*
+- **İstek Gövdesi (`LiveToolSearchRequest`):** `{ "query": "...", "excludedPageIds": [10] }`
+- **Davranış:** `notep.rag.combine-with-manual=false` yazılı sohbet ayarından bağımsız olarak her zaman tenant filtreli `pgvector` araması yapar (`retrieveRelevantChunksForTool`).
+- **Başarılı Yanıt (`200 OK` — `LiveToolSearchResponse`):** `{ "chunks": [{ "pageId", "pageTitle", "chunkIndex", "content", "similarity" }] }`
+
+#### `POST /api/chat/conversations/{id}/live-turns` — Canlı Sesli Transkripsiyon Senkronu *(Faz 6)*
+- **İstek Gövdesi (`LiveTurnSyncRequest`):** `{ "userTranscript": "...", "assistantTranscript": "...", "interrupted": false }`
+- **Davranış:** Dolu transkripsiyonları aynı `Conversation` altına `USER`/`ASSISTANT` olarak kaydeder; oturum başlığı hâlâ `"Sesli Sohbet"` ise ilk kullanıcı mesajından (max 30 karakter) otomatik günceller.
+- **Başarılı Yanıt (`200 OK` — `ChatMessageResponse[]`):** Kaydedilen mesajlar.
+
 ---
 
 ## 6. HATA YÖNETİMİ VE FRONTEND TEPKİ REHBERİ
@@ -506,7 +534,9 @@ export interface ApiErrorResponse {
 | **`401`** | Token eksik, süresi dolmuş veya geçersiz (Spring Security filtre zincirinde `JsonAuthenticationEntryPoint` üretir) | `{ "error": "Oturum geçersiz veya süresi dolmuş. Lütfen tekrar giriş yapın.", "status": 401, "path": "/api/pages/my-list" }` | Saklanan token'ı sil ve kullanıcıyı `/login` ekranına yönlendir. |
 | **`403`** | Kimliği doğrulanmış kullanıcının yetkisiz işlemi (`@PreAuthorize` veya başkasının verisi). Token sorunları artık 403 değil **401** döner | `{ "error": "Access Denied", "status": 403, "path": "/api/pages/99" }` | *"Bu işlem için yetkiniz yok"* uyarısı göster. |
 | **`404`** | İstenen kayıt bulunamadı | `{ "error": "User not found", "status": 404, "path": "/api/auth/login" }` | Kayıt bulunamadı uyarısı göster veya listeyi yenile. |
+| **`429`** | Hız sınırı aşıldı (`RateLimitExceededException`, ör. canlı ses oturumu limiti) | `{ "error": "Dakikada en fazla 5 canlı ses oturumu başlatabilirsiniz...", "status": 429, "path": "/api/chat/live/session" }` | Kullanıcıya kısa bekleme uyarısı göster. |
 | **`500`** | Beklenmeyen sunucu hatası | `{ "error": "Internal Server Error", "status": 500, "path": "..." }` | Genel bağlantı/sunucu hatası bildirimi göster. |
+| **`502`** | Dış AI/token servisi hatası (`UpstreamAiException`) | `{ "error": "Canlı ses oturumu için Google token üretilemedi...", "status": 502, "path": "/api/chat/live/session" }` | Geçici bağlantı hatası bildirip tekrar dene butonu göster. |
 
 ---
 

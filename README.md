@@ -232,6 +232,9 @@ Token eksik, geçersiz veya süresi dolmuşsa **HTTP 401** döner (`{ "error", "
 | GET | `/api/chat/conversations` | Kullanıcının sohbet oturumlarını listeleme |
 | GET | `/api/chat/conversations/{id}` | Bir oturumun mesaj geçmişini getirme |
 | DELETE | `/api/chat/conversations/{id}` | Bir oturumu silme (`204 No Content`) |
+| POST | `/api/chat/live/session` | Gemini 4 Live için kilitli Ephemeral Token üretme ve son 20 mesajı alma |
+| POST | `/api/chat/live/tool/search-notes` | Canlı sesli sohbette `search_notes` tool çağrısı için yetkili `pgvector` RAG araması |
+| POST | `/api/chat/conversations/{id}/live-turns` | Canlı sesli tur transkripsiyonlarını `ChatMessage` tablosuna senkronize etme |
 
 Örnek istek:
 ```json
@@ -251,7 +254,7 @@ Token eksik, geçersiz veya süresi dolmuşsa **HTTP 401** döner (`{ "error", "
 Birim testlerini çalıştırmak için:
 
 ```bash
-.\mvnw.cmd test "-Dtest=SecurityComponentsTest,ChatServiceTest,GeminiServiceImplTest,UserAndExceptionHandlingTest,RagModuleTest,GroupAndPageRelationTest,GroupMemberManagementTest,GroupModerationAndForkTest,GroupInviteTest"
+.\mvnw.cmd test "-Dtest=SecurityComponentsTest,ChatServiceTest,GeminiServiceImplTest,UserAndExceptionHandlingTest,RagModuleTest,GroupAndPageRelationTest,GroupMemberManagementTest,GroupModerationAndForkTest,GroupInviteTest,GeminiLiveSessionServiceTest,LiveChatToolAndSyncTest"
 ```
 
 ## Proje Yapısı
@@ -282,3 +285,4 @@ src/main/java/com/example/demo
 - [`docs/PROJE_ANALIZ_VE_YAPILACAKLAR.md`](./docs/PROJE_ANALIZ_VE_YAPILACAKLAR.md) — Proje analiz raporu ve faz bazlı takip listesi
 - [`docs/RAG_PLAN.md`](./docs/RAG_PLAN.md) — RAG tasarım ve yol haritası notları
 - [`docs/FAZ5_GRUP_ROL_VE_DAVET_PLANI.md`](./docs/FAZ5_GRUP_ROL_VE_DAVET_PLANI.md) — Faz 5 grup rol/yetki (RBAC), moderasyon, fork ve QR davet planı
+- [`docs/FAZ6_GEMINI_LIVE_SESLI_ASISTAN_PLANI.md`](./docs/FAZ6_GEMINI_LIVE_SESLI_ASISTAN_PLANI.md) — Faz 6 Gemini 4 Live gerçek zamanlı sesli asistan (Ephemeral Token) planı ve frontend kontratı

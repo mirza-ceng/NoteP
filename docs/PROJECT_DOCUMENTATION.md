@@ -798,6 +798,9 @@ This endpoint requires **both** group membership and page ownership (`@PreAuthor
 | GET    | `/api/chat/conversations` | List all of the current user's chat conversations               |
 | GET    | `/api/chat/conversations/{id}` | Get the full message history of a conversation                |
 | DELETE | `/api/chat/conversations/{id}` | Delete a conversation (returns 204 No Content)                 |
+| POST   | `/api/chat/live/session` | Mint locked Gemini 4 Live ephemeral token (`v1beta/auth_tokens`), load selected notes & last 20 messages |
+| POST   | `/api/chat/live/tool/search-notes` | Explicit `search_notes` tool-call tenant-filtered `pgvector` RAG search |
+| POST   | `/api/chat/conversations/{id}/live-turns` | Persist live voice turn transcriptions into `ChatMessage` |
 
 #### POST `/api/chat`
 ```json
