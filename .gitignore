@@ -31,3 +31,10 @@ build/
 
 ### VS Code ###
 .vscode/
+deps.txt
+
+### Private & Local Secrets ###
+IS_MANTIGI.md
+.env
+src/main/resources/application-local.properties
+

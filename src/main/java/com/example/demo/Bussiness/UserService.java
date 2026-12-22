@@ -7,6 +7,7 @@ package com.example.demo.Bussiness;
 import com.example.demo.AuthenticationElements.JWTUtil;
 import com.example.demo.AuthenticationElements.LoginRequest;
 import com.example.demo.AuthenticationElements.LoginResponse;
+import com.example.demo.AuthenticationElements.SecurityContextUtil;
 import com.example.demo.DTOs.UserMapper;
 import com.example.demo.DTOs.UserRequest;
 import com.example.demo.DTOs.UserResponse;
@@ -14,9 +15,7 @@ import com.example.demo.DTOs.UserUpdateRequest;
 import com.example.demo.DataAccess.UserRepository;
 import com.example.demo.Entities.User;
 import java.util.ArrayList;
-import java.util.Optional;
-import org.springframework.data.rest.webmvc.ResourceNotFoundException;
-import org.springframework.security.core.context.SecurityContextHolder;
+import com.example.demo.ExceptionHandling.ResourceNotFoundException;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -35,25 +34,27 @@ public class UserService implements UserDetailsService {
     private final UserMapper mapper;
     private final BCryptPasswordEncoder passwordEncoder;
     private final JWTUtil jwtUtil;
+    private final SecurityContextUtil securityContextUtil;
 
-    public UserService(UserRepository userRepository, UserMapper mapper, JWTUtil jwtUtil, BCryptPasswordEncoder passwordEncoder) {
+    public UserService(UserRepository userRepository,
+            UserMapper mapper,
+            JWTUtil jwtUtil,
+            BCryptPasswordEncoder passwordEncoder,
+            SecurityContextUtil securityContextUtil) {
         this.userRepository = userRepository;
         this.mapper = mapper;
         this.jwtUtil = jwtUtil;
         this.passwordEncoder = passwordEncoder;
+        this.securityContextUtil = securityContextUtil;
     }
 
-    private User getAuthanticatedUser() {
-        String eMail = SecurityContextHolder.getContext().getAuthentication().getName();
-        return userRepository.findByEMail(eMail).orElseThrow(() -> new ResourceNotFoundException("User not found with email: " + eMail));
-    }
-
+    
     @Transactional
     public void register(UserRequest userRequest) {
 
         try {
             User user = mapper.toEntity(userRequest);
-            if (userRepository.existsByEMailAndName(user.geteMail(),user.getName())) {
+            if (userRepository.existsByEMail(user.geteMail())) {
                 throw new RuntimeException("This User Already Existed.");
             }
             String password = user.getPassword();
@@ -96,7 +97,7 @@ public class UserService implements UserDetailsService {
     @Transactional
     public void update(UserUpdateRequest ur) {
 
-        String eMail = SecurityContextHolder.getContext().getAuthentication().getName();
+        String eMail = securityContextUtil.getAuthenticatedUserEMail();
         String encodedPassword = passwordEncoder.encode(ur.getPassword());
         userRepository.updatePasswordByEmail(eMail, encodedPassword);
 
@@ -104,7 +105,7 @@ public class UserService implements UserDetailsService {
 
     @Transactional
     public UserResponse getProfile() {
-        User u = getAuthanticatedUser();
+        User u = securityContextUtil.getAuthenticatedUser();
         return userRepository.findById(u.getId()).map(mapper::toResponse).orElseThrow(() -> new ResourceNotFoundException("User not found"));
     }
 

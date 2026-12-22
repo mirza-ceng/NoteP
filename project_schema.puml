@@ -9,6 +9,7 @@ package "Entities" {
         - password: String
         - pages: List<Page>
         - groups: List<Group>
+        - conversations: List<Conversation>
     }
 
     class Page {
@@ -18,45 +19,164 @@ package "Entities" {
         - createdDate: LocalDateTime
         - lastUpdateDate: LocalDateTime
         - user: User
-        - group: Group
+        - groups: List<Group>
+        - attachments: List<Attachment>
+        + addGroup(group: Group)
+        + removeGroup(group: Group)
+        + clearGroups()
+        + addAttachment(attachment: Attachment)
+        + removeAttachment(attachment: Attachment)
+    }
+
+    class Attachment {
+        - id: Long
+        - fileName: String
+        - fileUrl: String
+        - fileType: String
+        - fileSize: Long
+        - createdTime: LocalDateTime
+        - page: Page
     }
 
     class Group {
         - id: Long
         - name: String
         - password: String
-        - members: List<User>
+        - owner: User
+        - memberships: List<GroupMember>
+        - invites: List<GroupInvite>
         - pages: List<Page>
+        + addMember(user: User, role: GroupRole): GroupMember
+        + findMemberByUserId(userId: Long): Optional<GroupMember>
+        + removeMemberByUserId(userId: Long): boolean
+    }
+
+    class GroupMember {
+        - id: Long
+        - group: Group
+        - user: User
+        - role: GroupRole
+        - joinedAt: LocalDateTime
+    }
+
+    enum GroupRole {
+        OWNER
+        ADMIN
+        MEMBER
+        VIEWER
+    }
+
+    class GroupInvite {
+        - id: Long
+        - token: String
+        - group: Group
+        - createdBy: User
+        - defaultRole: GroupRole
+        - expiresAt: LocalDateTime
+        - maxUses: Integer
+        - usedCount: int
+        - revoked: boolean
+        - createdAt: LocalDateTime
+    }
+
+    class Conversation {
+        - id: Long
+        - title: String
+        - createdDate: LocalDateTime
+        - user: User
+        - messages: List<ChatMessage>
+        - pages: List<Page>
+    }
+
+    class ChatMessage {
+        - id: Long
+        - role: Role
+        - content: String
+        - createdDate: LocalDateTime
+        - conversation: Conversation
+    }
+
+    enum Role {
+        USER
+        ASSISTANT
     }
 }
 
 package "DataAccess" {
     interface UserRepository extends JpaRepository<User, Long> {
         + findByEMail(eMail: String): Optional<User>
+        + existsByEMail(eMail: String): boolean
         + existsByEMailAndName(email: String, name: String): boolean
         + updatePasswordByEmail(eMail: String, password: String): void  [@Modifying @Query]
     }
 
     interface PageRepository extends JpaRepository<Page, Long> {
+        + findByIdAndUserIdAndGroupsId(id: Long, userId: Long, groupId: Long): Optional<Page>
+        + findByIdAndGroupsId(id: Long, groupId: Long): Optional<Page>
         + findByIdAndUserId(id: Long, userId: Long): Optional<Page>
         + findByUserId(userId: Long): List<Page>
-        + findByGroupId(groupId: Long): List<Page>
-        + findByUserIdAndGroupId(userId: Long, groupId: Long): List<Page>
+        + findByGroupsId(groupId: Long): List<Page>
+        + existsByIdAndUserEMail(id: Long, eMail: String): boolean
+        + findByUserIdAndGroupsId(userId: Long, groupId: Long): List<Page>
+        + findByIdAndUserOrGroupMember(pageId: Long, userId: Long): Optional<Page>  [@Query LEFT JOIN groups.members]
+        + findAllAuthorizedWithAttachments(pageIds: Collection<Long>, userId: Long): List<Page>  [@Query JOIN FETCH attachments]
+        + findByIdWithOwner(pageId: Long): Optional<Page>  [@Query JOIN FETCH user]
     }
 
     interface GroupRepository extends JpaRepository<Group, Long> {
         + findByName(name: String): Optional<Group>
-        + findByMembersId(userId: Long): List<Group>
-        + existsByIdAndMembersId(groupId: Long, userId: Long): boolean
+        + findByMembershipsUserId(userId: Long): List<Group>
+    }
+
+    interface GroupMemberRepository extends JpaRepository<GroupMember, Long> {
+        + findByGroupIdAndUserId(groupId: Long, userId: Long): Optional<GroupMember>
+        + findByGroupIdAndUserEMail(groupId: Long, eMail: String): Optional<GroupMember>
+        + existsByGroupIdAndUserEMail(groupId: Long, eMail: String): boolean
+        + existsByGroupIdAndUserEMailAndRoleIn(groupId: Long, eMail: String, roles: Collection<GroupRole>): boolean
+        + countByGroupId(groupId: Long): long
+    }
+
+    interface GroupInviteRepository extends JpaRepository<GroupInvite, Long> {
+        + findByToken(token: String): Optional<GroupInvite>
+        + findByIdAndGroupId(id: Long, groupId: Long): Optional<GroupInvite>
+        + findByGroupIdAndRevokedFalseAndExpiresAtAfterOrderByCreatedAtDesc(groupId: Long, now: LocalDateTime): List<GroupInvite>
+    }
+
+    interface AttachmentRepository extends JpaRepository<Attachment, Long> {
+        + findByPageId(pageId: Long): List<Attachment>
+        + countByFileUrlAndIdNot(fileUrl: String, id: Long): long
+        + countByFileUrlAndPageIdNot(fileUrl: String, pageId: Long): long
+    }
+
+    interface ConversationRepository extends JpaRepository<Conversation, Long> {
+        + findByUserIdOrderByCreatedDateDesc(userId: Long): List<Conversation>
+        + findByIdAndUserId(id: Long, userId: Long): Optional<Conversation>
+        + existsByIdAndUserId(id: Long, userId: Long): boolean
+    }
+
+    interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> {
+        + findByConversationIdOrderByCreatedDateDescIdDesc(conversationId: Long, pageable: Pageable): List<ChatMessage>
+        + findByConversationIdOrderByCreatedDateAscIdAsc(conversationId: Long): List<ChatMessage>
     }
 }
 
 package "Bussiness" {
+    class AppSecurity <<@Component("appSecurity")>> {
+        - pageRepository: PageRepository
+        - groupMemberRepository: GroupMemberRepository
+        + isPageOwner(pageId: Long, userEMail: String): boolean
+        + isGroupMember(groupId: Long, userEMail: String): boolean
+        + isGroupOwner(groupId: Long, userEMail: String): boolean
+        + hasGroupRole(groupId: Long, userEMail: String, roleNames: String...): boolean
+        + canShareToGroup(groupId: Long, userEMail: String): boolean
+    }
+
     class UserService {
         - userRepository: UserRepository
         - mapper: UserMapper
         - passwordEncoder: BCryptPasswordEncoder
         - jwtUtil: JWTUtil
+        - securityContextUtil: SecurityContextUtil
         + register(userRequest: UserRequest)
         + logIn(loginRequest: LoginRequest): LoginResponse
         + getById(id: Long): UserResponse
@@ -64,38 +184,96 @@ package "Bussiness" {
         + update(userUpdateRequest: UserUpdateRequest)
         + getProfile(): UserResponse
         + loadUserByUsername(username: String): UserDetails
-        - getAuthanticatedUser(): User
     }
 
     class PageService {
+        - storageService: IStorageService
+        - attachmentMapper: AttachmentMapper
+        - attachmentRepository: AttachmentRepository
         - groupRepository: GroupRepository
         - pageRepository: PageRepository
-        - userRepository: UserRepository
-        - userMapper: UserMapper
         - pageMapper: PageMapper
+        - securityContextUtil: SecurityContextUtil
+        - eventPublisher: ApplicationEventPublisher
         + savePage(pageRequest: PageRequest)
         + getMyPages(): List<PageResponse>
-        + updatePage(id: Long, pageRequest: PageRequest)
-        + deleteById(id: Long)
+        + updatePage(pageId: Long, pageRequest: PageRequest)
+        + deleteById(pageId: Long)
         + addToGroup(pageId: Long, groupId: Long)
+        + removeFromGroup(pageId: Long, groupId: Long)
         + removeFromGroup(pageId: Long)
+        + uploadAttachmentToResponse(pageId: Long, file: MultipartFile): AttachmentResponse
+        + deleteAttachmentFromPage(pageId: Long, attachmentId: Long)
     }
 
     class GroupService {
-        - groupRepository: GroupRepository
+        - passwordEncoder: BCryptPasswordEncoder
         - pageRepository: PageRepository
-        - userRepository: UserRepository
+        - groupRepository: GroupRepository
         - userMapper: UserMapper
         - pageMapper: PageMapper
         - groupMapper: GroupMapper
-        - passwordEncoder: BCryptPasswordEncoder
+        - securityContextUtil: SecurityContextUtil
+        - eventPublisher: ApplicationEventPublisher
         + createGroup(groupRequest: GroupRequest)
         + getMyGroups(): List<GroupResponse>
-        + getGroupById(id: Long): GroupResponse
+        + getGroupById(groupId: Long): GroupResponse
         + getPages(groupId: Long): List<PageResponse>
         + joinGroup(joinRequest: JoinRequest)
         + leaveFromGroup(groupId: Long)
+        + updateGroupPassword(groupId: Long, req: GroupPasswordUpdateRequest)
+        + updateMemberRole(groupId: Long, targetUserId: Long, req: GroupRoleUpdateRequest)
+        + kickMember(groupId: Long, targetUserId: Long)
+        + transferOwnership(groupId: Long, newOwnerUserId: Long)
+        + deleteGroup(groupId: Long)
         + updatePageOfGroup(groupId: Long, pageId: Long, pageRequest: PageRequest)
+        + removePageFromGroupByModerator(groupId: Long, pageId: Long)
+        + copyPageFromGroup(groupId: Long, pageId: Long): PageResponse
+    }
+
+    class GroupInviteService {
+        - groupInviteRepository: GroupInviteRepository
+        - groupRepository: GroupRepository
+        - securityContextUtil: SecurityContextUtil
+        - groupMapper: GroupMapper
+        + createInvite(groupId: Long, req: GroupInviteRequest): GroupInviteResponse
+        + getActiveInvites(groupId: Long): List<GroupInviteResponse>
+        + revokeInvite(groupId: Long, inviteId: Long)
+        + joinByInvite(req: JoinByInviteRequest): GroupResponse
+    }
+
+    interface IStorageService {
+        + uploadFile(file: MultipartFile, folderName: String): String
+        + deleteFile(fileUrl: String)
+    }
+
+    class SupabaseServiceImpl implements IStorageService {
+        - s3Client: S3Client
+        + uploadFile(file: MultipartFile, folderName: String): String
+        + deleteFile(fileUrl: String)
+    }
+
+    interface IAiService {
+        + generateResponse(chatContext: ChatContext): String
+        + generateResponse(userMessage: String, contexts: List<Map<String, Object>>, history: List<ChatMessage>): String
+    }
+
+    class GeminiServiceImpl implements IAiService {
+        - chatModel: ChatModel
+        + generateResponse(chatContext: ChatContext): String
+    }
+
+    class ChatService {
+        - pageRepository: PageRepository
+        - aiService: IAiService
+        - conversationRepository: ConversationRepository
+        - chatMessageRepository: ChatMessageRepository
+        - securityContextUtil: SecurityContextUtil
+        - ragRetrievalService: RagRetrievalService
+        + handleChatWithContext(userMessage: String, pageIds: List<Long>, conversationId: Long): ChatResponse
+        + getUserConversations(): List<ConversationSummaryResponse>
+        + getConversationMessages(conversationId: Long): List<ChatMessageResponse>
+        + deleteConversation(conversationId: Long)
     }
 }
 
@@ -127,9 +305,10 @@ package "DTOs" {
         - id: Long
         - title: String
         - content: String
-        - groupId: Long
+        - groupIds: List<Long>
         - ownerId: Long
         - ownerName: String
+        - attachments: List<AttachmentResponse>
     }
 
     interface IMapper<Response, Entity> {
@@ -155,9 +334,15 @@ package "DTOs" {
         - password: String
     }
 
+    class GroupPasswordUpdateRequest {
+        - password: String
+    }
+
     class GroupResponse {
         - id: Long
         - name: String
+        - ownerId: Long
+        - ownerName: String
         - members: List<UserResponse>
         - pages: List<PageResponse>
     }
@@ -173,6 +358,71 @@ package "DTOs" {
         + toResponse(group: Group): GroupResponse
         + toResponseList(groupList: List<Group>): List<GroupResponse>
         + toEntity(groupRequest: GroupRequest): Group
+    }
+
+    class AttachmentRequest {
+        - pageId: Long
+        - file: MultipartFile
+    }
+
+    class AttachmentResponse {
+        - id: Long
+        - fileName: String
+        - fileUrl: String
+        - fileType: String
+        - fileSize: Long
+        - createdTime: LocalDateTime
+    }
+
+    class AttachmentMapper implements IMapper<AttachmentResponse, Attachment> {
+        + toResponse(attachment: Attachment): AttachmentResponse
+        + toResponseList(attachmentList: List<Attachment>): List<AttachmentResponse>
+    }
+
+    record ChatRequest {
+        + message: String
+        + pageIds: List<Long>
+        + conversationId: Long
+    }
+
+    record ChatResponse {
+        + conversationId: Long
+        + response: String
+    }
+
+    record ChatMessageResponse {
+        + id: Long
+        + role: Role
+        + content: String
+        + createdDate: LocalDateTime
+    }
+
+    record ConversationSummaryResponse {
+        + id: Long
+        + title: String
+        + createdDate: LocalDateTime
+    }
+
+    record ChatContext {
+        + userMessage: String
+        + selectedNotes: List<SelectedNoteContext>
+        + retrievedChunks: List<RetrievedChunk>
+        + history: List<ChatMessage>
+    }
+
+    record SelectedNoteContext {
+        + pageId: Long
+        + title: String
+        + content: String
+        + attachments: List<AttachmentItem>
+    }
+
+    record RetrievedChunk {
+        + pageId: Long
+        + pageTitle: String
+        + chunkIndex: int
+        + content: String
+        + similarity: double
     }
 }
 
@@ -192,7 +442,10 @@ package "Controllers" {
         + updatePage(id: Long, pageRequest: PageRequest): ResponseEntity<Map<String, String>>
         + delete(id: Long): ResponseEntity<Map<String, String>>
         + addToGroup(pageId: Long, groupId: Long): ResponseEntity<Map<String, String>>
+        + removeFromSpecificGroup(pageId: Long, groupId: Long): ResponseEntity<Map<String, String>>
         + removeFromGroup(pageId: Long): ResponseEntity<Map<String, String>>
+        + uploadFile(pageId: Long, file: MultipartFile): ResponseEntity<AttachmentResponse>
+        + deleteFile(pageId: Long, attachmentId: Long): ResponseEntity<Map<String, String>>
     }
 
     class GroupController {
@@ -201,21 +454,42 @@ package "Controllers" {
         + getMyGroups(): ResponseEntity<List<GroupResponse>>
         + getGroupById(id: Long): ResponseEntity<GroupResponse>
         + leaveFromGroup(id: Long): ResponseEntity<Map<String, String>>
+        + updateGroupPassword(id: Long, req: GroupPasswordUpdateRequest): ResponseEntity<Map<String, String>>
         + join(joinRequest: JoinRequest): ResponseEntity<Map<String, String>>
         + getPages(id: Long): ResponseEntity<List<PageResponse>>
         + updatePageOfGroup(id: Long, pageId: Long, pageRequest: PageRequest): ResponseEntity<Map<String, String>>
     }
+
+    class ChatController {
+        - chatService: ChatService
+        + chatWithContext(chatRequest: ChatRequest): ResponseEntity<ChatResponse>
+        + getUserConversations(): ResponseEntity<List<ConversationSummaryResponse>>
+        + getConversationMessages(id: Long): ResponseEntity<List<ChatMessageResponse>>
+        + deleteConversation(id: Long): ResponseEntity<Void>
+    }
 }
 
 package "ExceptionHandling" {
+    class ResourceNotFoundException extends RuntimeException
+
     class GlobalExceptionHandler {
-        + handleRuntimeException(ex: RuntimeException): ResponseEntity<Map<String, Object>>
+        + handleAuthenticationException(ex: AuthenticationException): ResponseEntity<Map<String, Object>>
+        + handleForbiddenException(ex: RuntimeException): ResponseEntity<Map<String, Object>>
+        + handleResourceNotFoundException(ex: ResourceNotFoundException): ResponseEntity<Map<String, Object>>
+        + handleValidationException(ex: MethodArgumentNotValidException): ResponseEntity<Map<String, Object>>
         + handleIllegalArgumentException(ex: IllegalArgumentException): ResponseEntity<Map<String, Object>>
+        + handleRuntimeException(ex: RuntimeException): ResponseEntity<Map<String, Object>>
         + handleGeneralException(ex: Exception): ResponseEntity<Map<String, Object>>
     }
 }
 
 package "AuthenticationElements" {
+    class SecurityContextUtil {
+        - userRepository: UserRepository
+        + getAuthenticatedUser(): User
+        + getAuthenticatedUserEMail(): String
+    }
+
     class JWTUtil {
         - secretKey: SecretKey
         + generateToken(eMail: String): String
@@ -251,11 +525,63 @@ package "Config" {
         - BEARER_AUTH: String
         + notePOpenAPI(): OpenAPI
     }
+
+    class StorageConfig {
+        + s3Client(): S3Client
+    }
 }
 
 package "Application" {
     class NotePApplication {
         + main(args: String[])
+    }
+}
+
+package "Rag" {
+    class RagProperties {
+        - enabled: boolean
+        - embeddingDimension: int
+        - chunkSize: int
+        - chunkOverlap: int
+        - topK: int
+        - similarityThreshold: double
+        - backfillOnStartup: boolean
+        - combineWithManual: boolean
+    }
+
+    class RagAsyncConfig {
+        + ragTaskExecutor(): Executor
+    }
+
+    class PgVectorSchemaInitializer {
+        + initializeSchemaIfPostgres()
+        + isVectorStoreReady(): boolean
+    }
+
+    class TextChunker {
+        + chunkNote(title: String, content: String): List<String>
+    }
+
+    record PageIndexEvent {
+        + pageId: Long
+        + action: Action
+    }
+
+    class DocumentChunkRepository {
+        + replaceChunksForPage(pageId: Long, userId: Long, chunkContents: List<String>, embeddings: List<float[]>)
+        + deleteByPageId(pageId: Long)
+        + findUnindexedPageIds(limit: int): List<Long>
+        + searchSimilarAuthorizedChunks(userId: Long, queryEmbedding: float[], excludedPageIds: Set<Long>, topK: int, similarityThreshold: double): List<RetrievedChunk>
+    }
+
+    class RagIndexingService {
+        + handlePageIndexEvent(event: PageIndexEvent)
+        + onReadyForBackfill(event: RagReadyForBackfillEvent)
+        + indexPage(pageId: Long): boolean
+    }
+
+    class RagRetrievalService {
+        + retrieveRelevantChunks(userId: Long, userMessage: String, excludedPageIds: Set<Long>): List<RetrievedChunk>
     }
 }
 
@@ -269,23 +595,57 @@ UserService --> UserRepository
 UserService --> UserMapper
 UserService --> JWTUtil
 UserService --> BCryptPasswordEncoder
+UserService --> SecurityContextUtil
 UserService ..|> UserDetailsService
 
 PageController --> PageService
 PageService --> GroupRepository
 PageService --> PageRepository
-PageService --> UserRepository
-PageService --> UserMapper
+PageService --> AttachmentRepository
+PageService --> AttachmentMapper
 PageService --> PageMapper
+PageService --> IStorageService
+PageService --> SecurityContextUtil
+PageService ..> PageIndexEvent : publishes
 
 GroupController --> GroupService
 GroupService --> GroupRepository
 GroupService --> PageRepository
-GroupService --> UserRepository
 GroupService --> UserMapper
 GroupService --> PageMapper
 GroupService --> GroupMapper
 GroupService --> BCryptPasswordEncoder
+GroupService --> SecurityContextUtil
+GroupService ..> PageIndexEvent : publishes
+
+AppSecurity --> PageRepository
+AppSecurity --> GroupRepository
+SecurityContextUtil --> UserRepository
+
+ChatController --> ChatService
+ChatService --> PageRepository
+ChatService --> ConversationRepository
+ChatService --> ChatMessageRepository
+ChatService --> SecurityContextUtil
+ChatService --> RagRetrievalService
+ChatService --> IAiService
+ChatService ..> ChatContext : builds
+IAiService <|.. GeminiServiceImpl
+GeminiServiceImpl --> ChatModel
+GeminiServiceImpl --> ChatContext
+GeminiServiceImpl --> ChatMessage
+GeminiServiceImpl --> Role
+
+RagIndexingService --> PgVectorSchemaInitializer
+RagIndexingService --> TextChunker
+RagIndexingService --> PageRepository
+RagIndexingService --> DocumentChunkRepository
+RagIndexingService --> PageIndexEvent : listens
+RagRetrievalService --> PgVectorSchemaInitializer
+RagRetrievalService --> RagProperties
+RagRetrievalService --> DocumentChunkRepository
+
+SupabaseServiceImpl ..|> IStorageService
 
 UserMapper --> UserResponse
 UserMapper --> UserRequest
@@ -302,13 +662,26 @@ GroupMapper --> Group
 GroupMapper --> UserMapper
 GroupMapper --> PageMapper
 
+AttachmentMapper --> AttachmentResponse
+AttachmentMapper --> Attachment
+
 User --> Page : has many
-User --> Group : has many
-Group --> Page : has many
-Group --> User : has many
+User --> Group : member of many
+User --> Conversation : has many
+Group --> User : owned by (owner_id)
+Group --> Page : has many (group_pages)
+Group --> User : has many (group_members)
 
 Page --> User : belongs to
-Page --> Group : belongs to
+Page --> Group : shared in many (group_pages)
+Page --> Attachment : has many
+Page --> Conversation : referenced in many
+Attachment --> Page : belongs to
+Conversation --> User : belongs to
+Conversation --> ChatMessage : has many
+Conversation --> Page : references many
+ChatMessage --> Conversation : belongs to
+ChatMessage --> Role : uses
 
 GlobalExceptionHandler --> Controllers : advises
 
@@ -322,7 +695,7 @@ legend bottom
 == Frontend API Notlari ==
 
 Base URL:
-  http://localhost:8080
+  http://localhost:8081
 
 Genel kurallar:
   - JSON header: Content-Type: application/json
@@ -404,14 +777,15 @@ Page endpointleri:
           "id": 1,
           "title": "Not basligi",
           "content": "Not icerigi",
-          "groupId": 2,
+          "groupIds": [2],
           "ownerId": 1,
-          "ownerName": "Ali"
+          "ownerName": "Ali",
+          "attachments": []
         }
       ]
 
   PUT /api/pages/{id}
-    Auth: gerekli
+    Auth: gerekli (yalnizca not sahibi)
     Path parametreleri:
       id: guncellenecek not id
     Body:
@@ -422,38 +796,67 @@ Page endpointleri:
     Basarili cevap:
       { "message": "Update basarili." }
     Olasi hata:
-      Page not found
+      403 Access Denied (sahip degilse veya not yoksa)
 
   DELETE /api/pages/{id}
-    Auth: gerekli
+    Auth: gerekli (yalnizca not sahibi)
     Path parametreleri:
       id: silinecek not id
     Basarili cevap:
       { "message": "Silme islemi basarili." }
     Olasi hata:
-      GUVENLIK IHLALI: Baskasina ait bir notu silemezsiniz!
+      403 Access Denied (sahip degilse)
 
   PUT /api/pages/{pageId}/add-to-group/{groupId}
-    Auth: gerekli
+    Auth: gerekli (not sahibi + hedef grup uyesi)
     Path parametreleri:
       pageId: gruba eklenecek not id
       groupId: hedef grup id
     Basarili cevap:
       { "message": "Not basariyla gruba dahil edildi." }
-    Olasi hatalar:
-      Page is not exist or You are not owner.
-      Group is not found.
-      You are not member of this group!
+    Aciklama:
+      Coklu grup paylasimi desteklenir; diger gruplardaki paylasimi bozulmaz.
+    Olasi hata:
+      403 Access Denied (not sahibi veya grup uyesi degilse)
 
-  PUT /api/pages/{pageId}/remove-from-group
-    Auth: gerekli
+  PUT /api/pages/{pageId}/remove-from-group/{groupId}
+    Auth: gerekli (yalnizca not sahibi)
     Path parametreleri:
       pageId: gruptan cikarilacak not id
+      groupId: cikarilacak hedef grup id
     Basarili cevap:
-      { "message": "Not gruptan cikarildi." }
+      { "message": "Not belirtilen gruptan cikarildi." }
+    Aciklama:
+      Notu yalnizca belirtilen gruptan cikarir; diger gruplardaki paylasimi devam eder.
+    Olasi hata:
+      403 Access Denied (sahip degilse)
+
+  PUT /api/pages/{pageId}/remove-from-group
+    Auth: gerekli (yalnizca not sahibi)
+    Path parametreleri:
+      pageId: tum gruplardan cikarilacak not id
+    Basarili cevap:
+      { "message": "Not tum gruplardan cikarildi." }
     Olasi hatalar:
-      Page doesn't have a group
-      You are not member of this group!
+      403 Access Denied (sahip degilse)
+      400 Page doesn't have a group
+
+  POST /api/pages/{pageId}/attachments
+    Auth: gerekli (yalnizca not sahibi)
+    Content-Type: multipart/form-data (field: file)
+    Basarili cevap:
+      { "id": 1, "fileName": "...", "fileUrl": "...", "fileType": "...", "fileSize": 1024, "createdTime": "..." }
+    Olasi hata:
+      403 Access Denied (sahip degilse)
+
+  DELETE /api/pages/{pageId}/attachments/{attachmentId}
+    Auth: gerekli (yalnizca not sahibi)
+    Basarili cevap:
+      { "message": "Dosya Silme Basarili" }
+    Olasi hatalar:
+      403 Access Denied
+      404 Dosya bulunamadi
+      400 Bu dosya belirtilen nota ait degil!
 
 Group endpointleri:
   POST /api/groups/create
@@ -475,6 +878,8 @@ Group endpointleri:
         {
           "id": 1,
           "name": "Grup adi",
+          "ownerId": 1,
+          "ownerName": "Ali",
           "members": [
             {
               "id": 1,
@@ -488,31 +893,33 @@ Group endpointleri:
               "id": 1,
               "title": "Not basligi",
               "content": "Not icerigi",
-              "groupId": 1,
+              "groupIds": [1],
               "ownerId": 1,
-              "ownerName": "Ali"
+              "ownerName": "Ali",
+              "attachments": []
             }
           ]
         }
       ]
 
   GET /api/groups/{id}
-    Auth: gerekli
+    Auth: gerekli (yalnizca grup uyesi)
     Path parametreleri:
       id: goruntulenecek grup id
     Basarili cevap:
       {
         "id": 1,
         "name": "Grup adi",
+        "ownerId": 1,
+        "ownerName": "Ali",
         "members": [],
         "pages": []
       }
-    Olasi hatalar:
-      Grup Bulunamadi!
-      GUVENLIK IHLALI: Uyesi olmadiginiz bir grubun icerigini goremezsiniz!
+    Olasi hata:
+      403 Access Denied (grup uyesi degilse)
 
   GET /api/groups/{id}/pages
-    Auth: gerekli
+    Auth: gerekli (yalnizca grup uyesi)
     Path parametreleri:
       id: sayfalari goruntulenecek grup id
     Basarili cevap:
@@ -521,24 +928,25 @@ Group endpointleri:
           "id": 1,
           "title": "Not basligi",
           "content": "Not icerigi",
-          "groupId": 1,
+          "groupIds": [1],
           "ownerId": 1,
-          "ownerName": "Ali"
+          "ownerName": "Ali",
+          "attachments": []
         },
         {
           "id": 3,
           "title": "Diger not",
           "content": "Gruptaki baska bir uyenin notu",
-          "groupId": 1,
+          "groupIds": [1],
           "ownerId": 2,
-          "ownerName": "Ayse"
+          "ownerName": "Ayse",
+          "attachments": []
         }
       ]
-    Olasi hatalar:
-      Grup Bulunamadi!
-      GUVENLIK IHLALI: Uyesi olmadiginiz bir grubun sayfalarini goremezsiniz!
+    Olasi hata:
+      403 Access Denied (grup uyesi degilse)
     Aciklama:
-      Bu endpoint gruptaki TUM uyelerin sayfalarini getirir (sadece sayfalar, grup detayi olmadan).
+      Bu endpoint gruptaki TUM uyelerin o gruba paylastigi sayfalari getirir.
       Kullanici once GET /api/groups/my-groups ile grup listesini alir, bir gruba tikladiginda bu endpoint ile o grubun sayfalarini goruntuler.
 
   POST /api/groups/join
@@ -561,12 +969,21 @@ Group endpointleri:
       id: ayrilacak grup id
     Basarili cevap:
       { "message": "Ayrilma islemi basarili." }
-    Olasi hatalar:
-      This group doesn't exist!
-      You are not member
+
+  PUT /api/groups/{id}/password
+    Auth: gerekli (yalnizca grup kurucusu / owner)
+    Body:
+      {
+        "password": "yeniGrupSifresi"
+      }
+    Basarili cevap:
+      { "message": "Grup sifresi basariyla guncellendi." }
+    Olasi hata:
+      403 Access Denied (kurucu degilse)
+      400 Validation error (min 4 - max 100 karakter)
 
   PUT /api/groups/{id}/pages/{pageId}
-    Auth: gerekli
+    Auth: gerekli (grup uyesi + not sahibi)
     Path parametreleri:
       id: grup id
       pageId: guncellenecek sayfa id
@@ -577,8 +994,60 @@ Group endpointleri:
       }
     Basarili cevap:
       { "message": "Update basarili." }
-    Olasi hata:
-      You are not member of this group!
+    Olasi hatalar:
+      403 Access Denied (grup uyesi veya not sahibi degilse)
+      404 Page not found! (not o gruba paylasilmamissa)
+
+AI Chat endpointleri (coklu mesaj + pgvector RAG destekli):
+  POST /api/chat
+    Auth: gerekli
+    Body (yeni sohbet - otomatik RAG modu):
+      {
+        "message": "Veritabani odevinin teslim tarihi neydi?",
+        "pageIds": []
+      }
+    Body (mevcut sohbete devam - secili notlara odaklanma modu):
+      {
+        "message": "Peki ikinci notta ne anlatilmis?",
+        "pageIds": [1, 2, 3],
+        "conversationId": 42
+      }
+    Basarili cevap:
+      { "conversationId": 42, "response": "AI tarafindan olusturulan yanit..." }
+    Aciklama:
+      pageIds alani istege baglidir. Bos/null gonderilirse pgvector RAG otomatik olarak kullanicinin kisisel ve grup notlarinda anlamsal arama yapar (gemini-embedding-001, threshold=0.45).
+      pageIds dolu gonderilirse (varsayilan combine-with-manual=false) yalnizca secilen notlara ve multimodal/metin eklerine odaklanir.
+      conversationId alani istege baglidir. Bos gonderilirse yeni oturum olusturulur.
+      En son 20 mesaj (DescIdDesc + reverse) AI'a kronolojik gecmis olarak iletilir.
+      Gorsel/PDF ekleri multimodal Media, duz metin (.txt/.md/.csv/.json) ekleri metin olarak Gemini'ye gonderilir.
+
+  GET /api/chat/conversations
+    Auth: gerekli
+    Basarili cevap:
+      [
+        { "id": 1, "title": "Notlar hakkinda...", "createdDate": "2025-06-19T03:00:00" }
+      ]
+    Aciklama:
+      Kullanicinin tum diyalog oturumlarini listeler (yeni->eski).
+
+  GET /api/chat/conversations/{id}
+    Auth: gerekli
+    Basarili cevap:
+      [
+        { "id": 1, "role": "USER", "content": "...", "createdDate": "..." },
+        { "id": 2, "role": "ASSISTANT", "content": "...", "createdDate": "..." }
+      ]
+    Aciklama:
+      Bir oturumun mesaj gecmisini kronolojik sirayla getirir.
+      Yalnizca oturum sahibi erisebilir.
+
+  DELETE /api/chat/conversations/{id}
+    Auth: gerekli
+    Basarili cevap:
+      204 No Content
+    Aciklama:
+      Bir oturumu ve mesajlarini siler.
+      Yalnizca oturum sahibi silebilir.
 
 Validation notlari:
   - UserRequest:
@@ -594,11 +1063,23 @@ Validation notlari:
   - GroupRequest:
     name zorunlu
     password zorunlu
+  - GroupPasswordUpdateRequest:
+    password zorunlu, min 4, max 100
   - JoinRequest:
     groupName zorunlu
     password zorunlu
+  - ChatRequest:
+    message zorunlu
 
 Hata cevap formati:
+  AuthenticationException:
+    HTTP 401
+  AccessDeniedException (@PreAuthorize) / SecurityException:
+    HTTP 403
+  ResourceNotFoundException:
+    HTTP 404
+  MethodArgumentNotValidException (@Valid):
+    HTTP 400 (+ validationErrors map)
   RuntimeException / IllegalArgumentException:
     HTTP 400
     {
@@ -620,6 +1101,19 @@ endlegend
 
 
 TO DO LİST:
-!!many to many ilişkisi kur(page-group): bir page birden fazla gruba dahil olabilmeli (Henüz yapılmadı)
-id parametreli endpointleri gözden geçir: join endpointi düzeltildi, /join/{id} yerine /join oldu
+
+id parametreli endpointleri gözden geçir: join endpointi düzeltildi, /join/{id} yerine /join oldu ✅
 repository işlemlerinde aynı isimli değişkenler birden fazla bulunmasın(name,email) ✅
+attachment eklendi ✅
+!!! GUVENLIK SORUNU!!!
+ Eger istegi atan kullanıcı grup uyesi ise gruba bakılmaksızın istedigi herhangi bir page in ıd sini tahmin ederek degiştirebiliyor ✅ (@PreAuthorize + findByIdAndGroupsId ile cozuldu)
+
+pageDto ları güncelle (attachment a göre) ✅
+env variable düzenlemelerini tamamla --application properties düzenle ✅ (application-local.properties + dev/prod profilleri)
+
+admin paneli eklenebilir sonra
+İleride bu yapının çok daha performanslı çalışması için uygulayabileceğimiz iki harika Clean Code stratejisi var:
+
+Asenkron Yükleme (Thread/Task): Şu anki kodumuzda s3Client.putObject işlemi bitene kadar HTTP isteği bloklanıyor (bekliyor). İleride dosyayı arka planda (@Async kullanarak) yükletip, kullanıcıya anında "Yükleme başlatıldı" yanıtı dönebiliriz.
+
+Doğrudan Buluttan Okuma: Dosya yüklenirken backend'den geçiyor ama dosyayı okurken/görüntülerken Spring Boot hiç yorulmuyor. Flutter direkt olarak veri tabanından gelen public fileUrl adresine istek atıp dosyayı Supabase üzerinden çok hızlı bir şekilde (CDN avantajıyla) indiriyor.
