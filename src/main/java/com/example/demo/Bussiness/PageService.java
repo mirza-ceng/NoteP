@@ -89,13 +89,10 @@ public class PageService {
     public void deleteById(Long pageId) {
 
         Page page = pageRepository.findById(pageId).orElseThrow(() -> new ResourceNotFoundException("Page not found with id :" + pageId));
-        if (page != null) {
-
-            for (Attachment attachment : page.getAttachments()) {
-                boolean referencedElsewhere = attachmentRepository.countByFileUrlAndPageIdNot(attachment.getFileUrl(), pageId) > 0;
-                if (!referencedElsewhere) {
-                    storageService.deleteFile(attachment.getFileUrl());
-                }
+        for (Attachment attachment : page.getAttachments()) {
+            boolean referencedElsewhere = attachmentRepository.countByFileUrlAndPageIdNot(attachment.getFileUrl(), pageId) > 0;
+            if (!referencedElsewhere) {
+                storageService.deleteFile(attachment.getFileUrl());
             }
         }
 

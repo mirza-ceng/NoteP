@@ -60,7 +60,7 @@ public class UserService implements UserDetailsService {
             String password = user.getPassword();
             String encodedPassword = passwordEncoder.encode(password);
             user.setPassword(encodedPassword);
-            User savedUser = userRepository.save(user);
+            userRepository.save(user);
 
         } catch (Exception e) {
             throw e;

@@ -257,6 +257,21 @@ Birim testlerini çalıştırmak için:
 .\mvnw.cmd test "-Dtest=SecurityComponentsTest,ChatServiceTest,GeminiServiceImplTest,UserAndExceptionHandlingTest,RagModuleTest,GroupAndPageRelationTest,GroupMemberManagementTest,GroupModerationAndForkTest,GroupInviteTest,GeminiLiveSessionServiceTest,LiveChatToolAndSyncTest"
 ```
 
+### Statik Analiz ve Güvenlik Taraması (SpotBugs + FindSecBugs)
+
+Build'i bozmadan (`failOnError=false`) olası Java bug'larını ve güvenlik açıklarını taramak için:
+
+```bash
+# Taramayı çalıştır (XML rapor: target/spotbugsXml.xml)
+.\mvnw.cmd compile spotbugs:check
+
+# Sonuçları görsel arayüzde incele
+.\mvnw.cmd spotbugs:gui
+```
+
+- Öncelikli olarak `SECURITY` (FindSecBugs) ve `CORRECTNESS` kategorisindeki bulgulara bakın.
+- `EI_EXPOSE_REP*` (Spring/JPA) ve `SPRING_CSRF_PROTECTION_DISABLED` (stateless JWT API) uyarıları beklenen gürültülerdir.
+
 ## Proje Yapısı
 
 ```text

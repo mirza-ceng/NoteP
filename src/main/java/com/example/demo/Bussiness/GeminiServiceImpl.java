@@ -6,6 +6,8 @@ import com.example.demo.DTOs.SelectedNoteContext;
 import com.example.demo.Entities.ChatMessage;
 import com.example.demo.Entities.Role;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
@@ -228,8 +230,43 @@ Kurallar:
                 || hasExtension(candidate, ".csv") || hasExtension(candidate, ".json");
     }
 
+    static URI validateSafeRemoteUri(String urlStr) {
+        if (urlStr == null || urlStr.isBlank()) {
+            throw new SecurityException("Dosya URL'si boş olamaz.");
+        }
+        URI uri = URI.create(urlStr.trim());
+        String scheme = uri.getScheme();
+        if (scheme == null || !"https".equalsIgnoreCase(scheme)) {
+            throw new SecurityException("Yalnızca HTTPS dosya URL'lerine izin verilir.");
+        }
+        String host = uri.getHost();
+        if (host == null || host.isBlank()) {
+            throw new SecurityException("Geçersiz dosya URL'si: host bulunamadı.");
+        }
+        try {
+            for (InetAddress addr : InetAddress.getAllByName(host)) {
+                if (addr.isAnyLocalAddress()
+                        || addr.isLoopbackAddress()
+                        || addr.isLinkLocalAddress()
+                        || addr.isSiteLocalAddress()
+                        || addr.isMulticastAddress()) {
+                    throw new SecurityException("İç ağ veya yerel adreslerden dosya indirme engellendi.");
+                }
+            }
+        } catch (SecurityException se) {
+            throw se;
+        } catch (Exception ex) {
+            throw new SecurityException("Dosya host adresi doğrulanamadı.", ex);
+        }
+        return uri;
+    }
+
     static String downloadTextSnippet(String urlStr) throws Exception {
-        URLConnection conn = URI.create(urlStr).toURL().openConnection();
+        URI safeUri = validateSafeRemoteUri(urlStr);
+        URLConnection conn = safeUri.toURL().openConnection();
+        if (conn instanceof HttpURLConnection httpConn) {
+            httpConn.setInstanceFollowRedirects(false);
+        }
         conn.setConnectTimeout(ATTACHMENT_TIMEOUT_MS);
         conn.setReadTimeout(ATTACHMENT_TIMEOUT_MS);
         try (InputStream in = conn.getInputStream()) {

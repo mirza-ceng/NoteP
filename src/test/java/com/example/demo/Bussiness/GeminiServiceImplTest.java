@@ -74,8 +74,27 @@ class GeminiServiceImplTest {
 
         assertTrue(sysMsg.getText().contains("public class Main {"));
         assertTrue(sysMsg.getText().contains("[doğrudan okunamayan dosya biçimi]"));
-        assertTrue(sysMsg.getText().contains("Metin dosyasindaki onemli satir"));
+        assertFalse(sysMsg.getText().contains("Metin dosyasindaki onemli satir"),
+                "SSRF koruması file:// şemasından metin indirmeyi engellemeli");
         assertEquals(1, usrMsg.getMedia().size(), "Sadece desteklenen medya (PNG) eklenmeli, DOCX medya olarak gönderilmemeli");
+    }
+
+    @Test
+    void validateSafeRemoteUriBlocksSsrfTargets() {
+        assertThrows(SecurityException.class,
+                () -> GeminiServiceImpl.validateSafeRemoteUri("file:///etc/passwd"));
+        assertThrows(SecurityException.class,
+                () -> GeminiServiceImpl.validateSafeRemoteUri("http://localhost:8081/api/pages/my-list"));
+        assertThrows(SecurityException.class,
+                () -> GeminiServiceImpl.validateSafeRemoteUri("https://127.0.0.1/secret.txt"));
+        assertThrows(SecurityException.class,
+                () -> GeminiServiceImpl.validateSafeRemoteUri("http://169.254.169.254/latest/meta-data/"));
+        assertThrows(SecurityException.class,
+                () -> GeminiServiceImpl.validateSafeRemoteUri("https://169.254.169.254/latest/meta-data/"));
+        assertThrows(SecurityException.class,
+                () -> GeminiServiceImpl.validateSafeRemoteUri("https://10.0.0.1/internal.txt"));
+        assertThrows(SecurityException.class,
+                () -> GeminiServiceImpl.validateSafeRemoteUri("https://192.168.1.10/internal.txt"));
     }
 
     @Test
